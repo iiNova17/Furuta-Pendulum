@@ -91,7 +91,7 @@ def sim_demo(T_end=8.0, dt=1e-3):
 
 
 # ------------------------------------------------------------------ playback window
-def play(S, unreal):
+def play(S, unreal, autoclose=False):
     from PySide6 import QtCore, QtWidgets
     import pyqtgraph as pg
     if unreal and UNREAL.exists() and not _running('RIPTwin'):
@@ -118,21 +118,28 @@ def play(S, unreal):
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     st = {'t0': time.perf_counter(), 'paused': False, 'tp': 0.}
 
-    def tick():
+    def now_k():
         if not st['paused']:
             st['tp'] = time.perf_counter() - st['t0']
         tp = min(st['tp'], t[-1] - t[0]) + t[0]
-        k = int(np.searchsorted(t, tp)); k = max(1, min(k, len(t) - 1))
+        k = int(np.searchsorted(t, tp)); return max(1, min(k, len(t) - 1))
+
+    def send():                                          # poses to Unreal at ~100 Hz, independent of the plots
+        k = now_k()
+        sock.sendto(T.pack(1, S['model'][0][k], wrap(S['model'][1][k] + math.pi)), ('127.0.0.1', T.UDP_PORT))
+        if S['rig']:
+            sock.sendto(T.pack(0, S['rig'][0][k], wrap(S['rig'][1][k] + math.pi)), ('127.0.0.1', T.UDP_PORT))
+
+    def tick():
+        k = now_k()
         for (cm, ym, cr, yr), cur in zip(curves, cursors):
             cm.setData(t[:k], ym[:k])
             if cr is not None:
                 cr.setData(t[:k], yr[:k])
             cur.setValue(t[k])
-        qa, qp = S['model'][0][k], S['model'][1][k]
-        sock.sendto(T.pack(1, qa, wrap(qp + math.pi)), ('127.0.0.1', T.UDP_PORT))
-        if S['rig']:
-            sock.sendto(T.pack(0, S['rig'][0][k], wrap(S['rig'][1][k] + math.pi)), ('127.0.0.1', T.UDP_PORT))
         md = f"   mode {MODES.get(int(S['mode'][k]), '?')}" if S['mode'] is not None else ''
+        if autoclose and st['tp'] > t[-1] - t[0] + 1.5:
+            win.close()
         status.setText(f"t = {t[k]:5.2f} s{md}   {'(paused) ' if st['paused'] else ''}Space pause, R restart, Esc close")
 
     class Keys(QtCore.QObject):
@@ -148,7 +155,8 @@ def play(S, unreal):
                     win.close()
             return False
     keys = Keys(); win.installEventFilter(keys)
-    timer = QtCore.QTimer(); timer.timeout.connect(tick); timer.start(16)
+    timer = QtCore.QTimer(); timer.timeout.connect(tick); timer.start(40)
+    fast = QtCore.QTimer(); fast.setTimerType(QtCore.Qt.PreciseTimer); fast.timeout.connect(send); fast.start(10)
     win.show(); app.exec()
 
 
@@ -169,6 +177,7 @@ if __name__ == '__main__':
     o.add_argument('--demo', action='store_true')
     for q in (c, o):
         q.add_argument('--unreal', action='store_true', help='start the packaged Unreal twin if it is not running')
+        q.add_argument('--autoclose', action='store_true', help='close the window 1.5 s after the end (for recording)')
     a = ap.parse_args()
     if a.cmd == 'closed':
         S = sim_closed(a.stab, a.seconds, tuple(a.pushes))
@@ -176,4 +185,4 @@ if __name__ == '__main__':
         S = sim_demo()
     else:
         S = sim_open(a.run, a.resync)
-    play(S, a.unreal)
+    play(S, a.unreal, a.autoclose)
