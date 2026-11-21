@@ -1,7 +1,7 @@
 # Furuta Pendulum: R2023a Simulink model (controller development)
 
 This branch holds only the Simulink model of the whole system, saved in MATLAB R2023a (opens in R2023a and
-newer), and the files it needs. It is where new controllers (PID, pole placement) are designed before they are
+newer), and the files it needs. It is where the controllers (PID, pole placement, LQR) are designed before they are
 brought into `main`. The app, firmware, twin, CAD, data and report live on `main`; the app and firmware alone on
 `onboard-control`.
 
@@ -34,11 +34,14 @@ T = compare_controllers(c, {'push'}, 'Params', {struct('stab', 1), struct('stab'
     'Labels', {'PID', 'PP', 'LQR'})
 ```
 
-## Where the PID and pole-placement work goes
+## The stabilizers
 
-- `controllers/hybrid/stab_pid.slx`: PID on theta1 plus a PD on the arm (`u = PID(theta1) + Kp0 (theta0 - r) + Kd0 dtheta0`),
-  integrator reset when the supervisor enters Stabilize. Inputs `xh` (observer state, theta1 = 0 upright), `r`, `active`; output `u`.
-- `controllers/hybrid/stab_pole_placement.slx`: `u = -K (xh - [r 0 0 0])`, `K = place(Ad, Bd, exp(poles Ts))`.
+- `controllers/hybrid/stab_pid.slx`: PD on theta1 plus PID on the arm (`u = Kp1 theta1 + Kd1 w1 + Kp0 (theta0 - r) +
+  Ki0 sum(theta0 - r) Ts + Kd0 w0`), arm integrator reset one period after each catch. Gains tuned by `pid_tune.m`.
+- `controllers/hybrid/stab_pole_placement.slx`: `u = -K (xh - [r 0 0 0])`, `K = place(Ad, Bd, exp(poles Ts))`. Poles
+  from 0.5 % overshoot and 0.22 s settling plus -33.5 and -18.2 rad/s, chosen by `pp_tune.m` from eight cases.
+- `controllers/hybrid/stab_lqr.slx`: `K = dlqr(Ad, Bd, Q, R)`, Bryson weights.
+- Inputs `xh` (observer state, theta1 = 0 upright), `r`, `active`; output `u`.
 - `controllers/hybrid/ctrl_hybrid_design.m`: gains in `D.pid`, poles in `D.pp.poles`, the active stabilizer in `D.stab`.
 - Save every `.slx` in R2023a format. The design model is the 20 Nov model (`D.design_model`), Ts = 4 ms.
 
