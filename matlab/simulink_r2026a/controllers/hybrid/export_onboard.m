@@ -3,10 +3,10 @@ function export_onboard()
 %   export_onboard()
 %
 %   One design, two copies. The knobs live in ctrl_hybrid_design.m only. This writes
-%     firmware/include/onboard_design.h    every number the firmware controller uses (K from dlqr, PID gains,
+%     firmware/include/onboard_design.h    every number the firmware controller uses (K from dlqr, PID gains, pp_K,
 %                                          swing-up knobs, supervisor guards, estimator, plant constants)
-%     firmware/test/onboard_replay_<scenario>[_pid].csv   controller input y and the duty Simulink commanded
-%   for the 'swingup' and 'push' scenarios with the LQR (stab 3) and with the PID (stab 1) stabilizer
+%     firmware/test/onboard_replay_<scenario>[_pid|_pp].csv   controller input y and the duty Simulink commanded
+%   for the 'swingup' and 'push' scenarios with the LQR (stab 3), the PID (stab 1) and the pole-placement (stab 2) stabilizer
 %   (realistic sensors and firmware, nominal plant). The firmware selects the stabilizer per run (START_ONBOARD stab).
 %   firmware/test/native_onboard.cpp feeds the same inputs to the C++ copy and requires the same duty.
 %   Re-run after any change to ctrl_hybrid_design.m, then rebuild and re-flash the firmware.
@@ -14,7 +14,7 @@ here = fileparts(mfilename('fullpath'));
 fwdir = fullfile(here, '..', '..', '..', '..', 'firmware');
 cfg = harness_config('realistic', 'Model', '20261120');   % replays on the rig as re-identified (the design model)
 P = ctrl_hybrid_design(cfg);
-% The firmware has the PID (stab 1) and the LQR (stab 3); pole placement (stab 2) is not ported yet.
+% The firmware has all three stabilizers: PID (stab 1), pole placement (stab 2, since 1.14) and LQR (stab 3).
 
 L = {};
 add = @(name, v, note) sprintf('constexpr double %s = %.17g;%s', name, v, note);
@@ -29,6 +29,7 @@ L{end+1} = sprintf('constexpr double K[4] = {%.17g, %.17g, %.17g, %.17g};  // du
 for f = {'Kp1', 'Kd1', 'Kp0', 'Ki0', 'Kd0'}                 % stab_pid.slx (firmware 1.13)
     L{end+1} = add(['pid_' f{1}], P.pid.(f{1}), ''); %#ok<AGROW>
 end
+L{end+1} = sprintf('constexpr double pp_K[4] = {%.17g, %.17g, %.17g, %.17g};  // pole placement: duty = -pp_K (x - [r 0 0 0])', P.pp.K);
 L{end+1} = add('fricGain', P.fric.gain, '');
 L{end+1} = add('fricBand', P.fric.band, '');
 L{end+1} = add('fricDutyPos', P.fric.duty(1), '');
@@ -61,7 +62,7 @@ fid = fopen(hfile, 'w'); fprintf(fid, '%s\n', L{:}); fclose(fid);
 fprintf('wrote %s\n', hfile);
 
 w = warning('off', 'all'); c = onCleanup(@() warning(w));
-runs = {'swingup', 3, ''; 'push', 3, ''; 'swingup', 1, '_pid'; 'push', 1, '_pid'};   % scenario, stab, file suffix
+runs = {'swingup', 3, ''; 'push', 3, ''; 'swingup', 1, '_pid'; 'push', 1, '_pid'; 'swingup', 2, '_pp'; 'push', 2, '_pp'};   % scenario, stab, file suffix
 for k = 1:size(runs, 1)
     sc = runs(k, 1);
     R = run_sim('ctrl_hybrid.slx', sc{1}, 'Cfg', cfg, 'Params', struct('stab', runs{k, 2}));

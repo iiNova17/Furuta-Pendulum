@@ -57,7 +57,15 @@ D.pid = struct('Kp1', 2.600125, 'Kd1', 0.153068182, 'Kp0', 0.1789, 'Ki0', 0.0487
 
 % ---- pole-placement owner (stab_pole_placement.slx) ---------------------------------------------
 % Continuous-time closed-loop poles [rad/s], mapped to z = exp(s Ts); K = place(Ad, Bd, z).
-D.pp.poles = [];                     % TODO 4 poles from your specs; empty = K = 0
+% Dominant pair from an overshoot of 0.5 % and a 2 % settling time of 0.22 s (zeta 0.860, sigma = 4/Ts); the other
+% two at the open-loop stable pole -33.496 (kept) and 1.5 x the mirror of the unstable pole +12.128. Chosen by
+% pp_tune.m (2026-11-21) from eight cases: the specs 10 % / 0.15 s with poles at -33.5 and -48.5 (or -107 and -133)
+% need 2.3-12 duty for a 5 deg lean and leave a 4-10 ms delay margin (rig lag 9-15 ms), so they fall; raising the
+% overshoot raises the gains further. K = [-1.804 -4.909 -0.3530 -0.3704], phase margin 59 deg, delay margin 20.6 ms,
+% push ITAE 0.174 / 0.125 at 10 / 15 ms lag (LQR 0.163 / 0.137); the 45 deg arm step falls at 15 ms lag.
+pp_os = 0.005; pp_ts = 0.22;
+pp_z = -log(pp_os)/sqrt(pi^2 + log(pp_os)^2); pp_s = 4/pp_ts; pp_wd = pp_s*sqrt(1 - pp_z^2)/pp_z;
+D.pp.poles = [-pp_s + 1j*pp_wd, -pp_s - 1j*pp_wd, -33.496, -5];   % -5: rig 2026-11-21, see above
 
 % ---- LQR owner (stab_lqr.slx) -------------------------------------------------------------------
 % K = dlqr(Ad, Bd, Q, R). Bryson's rule: Q = diag(1/max_x^2), R = 1/max_duty^2 (report section 9).

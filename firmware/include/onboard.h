@@ -1,6 +1,6 @@
 #pragma once
 // On-board copy of the hybrid controller (matlab/simulink_r2026a/controllers/hybrid/ctrl_hybrid.slx):
-// estimator -> stabilizer (LQR or PID, + friction compensation) and energy swing-up -> Stateflow supervisor.
+// estimator -> stabilizer (PID, pole placement or LQR, + friction compensation) and energy swing-up -> Stateflow supervisor.
 // Pure C++ (no Arduino) so the native test can replay harness runs through it and require the
 // same duty as Simulink (test/native_onboard.cpp). Numbers come from onboard_design.h, which
 // export_onboard.m generates from ctrl_hybrid_design.m. The firmware safety path (clip, slew,
@@ -41,12 +41,16 @@ struct OnboardParams {
   int nd() const {return (int)std::lround(estLag/Ts);}
   double r=0;               // arm reference [rad]
   bool swingUp=true;        // false: balance only (start near upright); losing the pendulum ends the run
-  // 1.13: which stabilizer runs in Stabilize, as ctrlP.stab in ctrl_hybrid.slx: 1 = PID (stab_pid.slx), 3 = LQR.
-  // 2 (pole placement) is not in the firmware yet. LQR by default, so a host that does not send stab gets the 1.12 controller.
+  // 1.13: which stabilizer runs in Stabilize, as ctrlP.stab in ctrl_hybrid.slx: 1 = PID (stab_pid.slx),
+  // 2 = pole placement (1.14, stab_pole_placement.slx), 3 = LQR. LQR by default, so a host that does not send stab
+  // gets the 1.12 controller.
   double stab=3;
   // stab_pid.slx: PD on theta1 + PID on theta0 on the estimated state (u = Kp1 th1 + Kd1 w1 + Kp0 (th0 - r)
   // + Ki0 sum(th0 - r) Ts + Kd0 w0; the arm integral is forward Euler, reset one period after each catch, no limit).
   double Kp1=design::pid_Kp1, Kd1=design::pid_Kd1, Kp0=design::pid_Kp0, Ki0=design::pid_Ki0, Kd0=design::pid_Kd0;
+  // 1.14: stab_pole_placement.slx: duty = -Kpp (x - [r 0 0 0]), Kpp = place(Ad, Bd, exp(poles Ts)) at the design period
+  // (4 ms; the poles map to other z at another period, so stab 2 is refused there).
+  double Kpp[4]={design::pp_K[0],design::pp_K[1],design::pp_K[2],design::pp_K[3]};
   // Supported controller periods and their LQR gains (same Q, R as the design; onboard_rates.h).
   static int periodIndex(double ts){for(int i=0;i<rates::count;i++)if(std::abs(ts-rates::Ts[i])<1e-9)return i;return -1;}
   // Switch the controller period and load the design's LQR gain for it. False if unsupported.
@@ -54,12 +58,12 @@ struct OnboardParams {
   bool valid(std::string& why) const {
     const double all[]={Ts,velFc,K[0],K[1],K[2],K[3],fricGain,fricBand,fricDutyPos,fricDutyNeg,catchTh1,catchW1,exitTh1,
       safeTh0,E0,kE,aPush,wc,zc,aKick,kickE,wSign,wFric,iMax,uMax,Jp,G,Ja,Beq,tcp,tcn,Rm,Kb,Vs,r,tsp,tsn,stickGain,wStick,aStick,fricStick,
-      estKind,estLag,estFab,estFtrk,estSub,h,b1,tp,eps,eps1,stickBand,stickT,stab,Kp1,Kd1,Kp0,Ki0,Kd0};
+      estKind,estLag,estFab,estFtrk,estSub,h,b1,tp,eps,eps1,stickBand,stickT,stab,Kp1,Kd1,Kp0,Ki0,Kd0,Kpp[0],Kpp[1],Kpp[2],Kpp[3]};
     for(double x:all) if(!std::isfinite(x)){why="Nonfinite onboard parameter";return false;}
     if(periodIndex(Ts)<0){why="Onboard controller period must be 1, 2 or 4 ms (onboard_rates.h)";return false;}
     if(!(estKind==0||estKind==1||estKind==2)){why="estKind must be 0, 1 or 2";return false;}
-    if(stab==2){why="Pole placement (stab 2) is not in this firmware yet";return false;}
-    if(!(stab==1||stab==3)){why="stab must be 1 (PID) or 3 (LQR)";return false;}
+    if(!(stab==1||stab==2||stab==3)){why="stab must be 1 (PID), 2 (pole placement) or 3 (LQR)";return false;}
+    if(stab==2&&std::abs(Ts-design::Ts)>1e-9){why="Pole placement (stab 2) is designed for the 4 ms controller period";return false;}
     if(estKind>0&&(nd()<1||nd()>kMaxNd)){why="estLag must be 1 to 16 controller ticks";return false;}
     if(!(estSub==1||estSub==2)){why="estSub must be 1 or 2";return false;}
     // the observer step takes about 0.5 ms on the ESP32 (measured 2026-11-20): only the 4 ms period leaves room in the
@@ -182,7 +186,7 @@ struct OnboardController {
     prev[0]=th[0];prev[1]=th[1];
     x[0]=th[0];x[1]=th[1];x[2]=w[0];x[3]=w[1];
   }
-  // Stabilizer (LQR or PID block) + friction compensation block
+  // Stabilizer (PID, pole-placement or LQR block) + friction compensation block
   // 1.9: the compensation blends from the breakaway duty (arm at rest: Rm tsp / Vs = 13 %, 14 %) to the sliding
   // Coulomb duty (7.4 %, 7.3 %) as the arm speeds up, in the direction of the LQR request. On the rig (firmware 1.8,
   // no compensation) the LQR's small corrections were below the breakaway: the arm stuck for 0.4 s, the pendulum
@@ -190,6 +194,7 @@ struct OnboardController {
   double stabilizer() const {
     double u0;
     if(p.stab==1)u0=p.Kp1*x[1]+p.Kd1*x[3]+p.Kp0*(x[0]-p.r)+p.Ki0*pidSum+p.Kd0*x[2];   // stab_pid.slx
+    else if(p.stab==2)u0=-(p.Kpp[0]*(x[0]-p.r)+p.Kpp[1]*x[1]+p.Kpp[2]*x[2]+p.Kpp[3]*x[3]);   // stab_pole_placement.slx
     else u0=-(p.K[0]*(x[0]-p.r)+p.K[1]*x[1]+p.K[2]*x[2]+p.K[3]*x[3]);                    // stab_lqr.slx
     double s=std::tanh(u0/p.fricBand);
     const double coul=p.fricDutyPos*std::max(s,0.)+p.fricDutyNeg*std::min(s,0.);

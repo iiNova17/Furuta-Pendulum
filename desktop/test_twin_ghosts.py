@@ -86,7 +86,7 @@ class GhostTests(unittest.TestCase):
         self.assertLess(max(dev), 10.)
 
     def test_closed_loop_swings_up_and_catches(self):
-        for stab in (3, 1):
+        for stab in (3, 1, 2):                                      # LQR, PID, pole placement (firmware 1.14)
             g = T.ClosedLoopGhost(stab=stab, resync_s=0)
             t_catch = None
             for k in range(0, 1500):                               # up to 6 s

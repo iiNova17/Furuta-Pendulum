@@ -111,8 +111,15 @@ on recordings not used in the fit. After the rig was moved, the model was identi
 
 `run_sim` simulates any scenario (`balance`, `push`, `arm_step`, `swingup`), and `compare_controllers` scores the
 stabilizers side by side, for example PID, pole placement and LQR selected with `struct('stab', 1)`, `2` or `3`.
-The same controller runs on the ESP32 (firmware 1.13, with the LQR or the PID stabilizer chosen per run in Furuta Lab), generated from the same design file by
-`controllers/hybrid/export_onboard.m`, so the hardware runs the design that was simulated.
+The same controller runs on the ESP32 (firmware 1.14, with the PID, pole-placement or LQR stabilizer chosen per run
+in Furuta Lab), generated from the same design file by `controllers/hybrid/export_onboard.m`, so the hardware runs
+the design that was simulated.
+
+| Stabilizer (`stab`) | Design | Simulated push, ITAE at 10 / 15 ms pendulum lag | Delay margin |
+|---|---|---|---|
+| PID (1) | PD on the pendulum + PID on the arm, tuned by `pid_tune.m`; the default in Furuta Lab | 0.081 / 0.080 | 21.6 ms |
+| Pole placement (2) | poles −18.2 ± 10.8j (0.5 % overshoot, 0.22 s settling), −33.5, −18.2 rad/s, chosen by `pp_tune.m` | 0.174 / 0.125 | 20.6 ms |
+| LQR (3) | `dlqr` with Bryson weights | 0.163 / 0.137 | 35.4 ms |
 
 ## Digital twin
 

@@ -5,9 +5,10 @@ starts it, keeps the heartbeat going (Device._loop), shows the controller state 
 byte of every core record, edits the controller knobs (RAM only) and records the run.
 
 To add a controller (e.g. pole placement): add an entry to CONTROLLERS. `start` is merged into the
-START_ONBOARD command (firmware 1.13: stab 1 = PID, 3 = LQR selects the stabilizer, as ctrlP.stab in Simulink);
-`needs` names the stabilizer the firmware must list in HELLO onboardStabilizers. Its knobs are whatever
-ONBOARD_GET returns; add descriptions to KNOBS.
+START_ONBOARD command (stab 1 = PID since firmware 1.13, 2 = pole placement since 1.14, 3 = LQR selects the
+stabilizer, as ctrlP.stab in Simulink); `needs` names the stabilizer the firmware must list in HELLO
+onboardStabilizers and `since` the first firmware that has it. Its knobs are whatever ONBOARD_GET returns; add
+descriptions to KNOBS.
 """
 import copy
 import math
@@ -20,16 +21,26 @@ from . import wire
 from .backend import save_capture
 
 CONTROLLERS = [
-    {'key': 'swingup_pid', 'label': 'Swing-up + PID balance (recommended)', 'start': {'swingUp': True, 'stab': 1}, 'needs': 'pid',
+    {'key': 'swingup_pid', 'label': 'Swing-up + PID balance (recommended)', 'start': {'swingUp': True, 'stab': 1}, 'needs': 'pid', 'since': '1.13',
      'how': 'Start with the pendulum <b>hanging at rest</b> and the arm centered. The same energy swing-up, then the PID '
             '(PD on θ1 + PID on θ0, stab_pid.slx, tuned gains) catches and balances it. Simulation: caught after 1.8 s, as with '
             'the LQR; after a push the pendulum settles about twice as fast as with the LQR (ITAE 0.08 vs 0.16), current about '
             '1.4 A for a moment at the catch. On the rig (21 Nov) the best of the tested controllers: 1.2 deg pendulum rms, '
             'settled 0.26 s after the catch, arm centered, all four test pushes recovered. Needs firmware 1.13.'},
-    {'key': 'pid', 'label': 'PID balance only', 'start': {'swingUp': False, 'stab': 1}, 'needs': 'pid',
+    {'key': 'pid', 'label': 'PID balance only', 'start': {'swingUp': False, 'stab': 1}, 'needs': 'pid', 'since': '1.13',
      'how': 'Hold the pendulum lightly <b>near upright</b> (catch-region light green), press Start, then let go. The PID '
             'balances; if the pendulum leaves the catch region the run ends (ONBOARD_PENDULUM_LOST). The arm integral is reset '
             'one period after the catch, as in Simulink. Needs firmware 1.13.'},
+    {'key': 'swingup_pp', 'label': 'Swing-up + pole-placement balance', 'start': {'swingUp': True, 'stab': 2}, 'needs': 'pp', 'since': '1.14',
+     'how': 'Start with the pendulum <b>hanging at rest</b> and the arm centered. The same energy swing-up, then full-state '
+            'feedback with the closed-loop poles placed at −18.2 ± 10.8j (0.5 % overshoot, 0.22 s settling), −33.5 and −18.2 rad/s '
+            '(stab_pole_placement.slx, K = [−1.80 −4.91 −0.353 −0.370]) catches and balances it. Simulation: after a push ITAE 0.17 / '
+            '0.13 at 10 / 15 ms pendulum lag (LQR 0.16 / 0.14, PID 0.08), delay margin 21 ms; a 45° arm step is followed with '
+            '20 % overshoot at 10 ms lag but falls at 15 ms. Not yet run on the rig. 4 ms period only. Needs firmware 1.14.'},
+    {'key': 'pp', 'label': 'Pole-placement balance only', 'start': {'swingUp': False, 'stab': 2}, 'needs': 'pp', 'since': '1.14',
+     'how': 'Hold the pendulum lightly <b>near upright</b> (catch-region light green), press Start, then let go. The '
+            'pole-placement controller balances; if the pendulum leaves the catch region the run ends (ONBOARD_PENDULUM_LOST). '
+            '4 ms period only. Needs firmware 1.14.'},
     {'key': 'swingup_lqr', 'label': 'Swing-up + LQR balance', 'start': {'swingUp': True, 'stab': 3},
      'how': 'Start with the pendulum <b>hanging at rest</b> and the arm centered. The energy law swings it up and '
             'the LQR catches it near the top (simulation: caught after about 1.5 s, arm within about ±50°, '
@@ -71,12 +82,16 @@ KNOBS = {
     'wStick': ('rad/s', 'arm speed over which the breakaway part fades out'),
     'aStick': ('rad/s²', 'smoothing of the sign of the wanted arm acceleration'),
     'fricStick': ('–', 'balance: breakaway duty at rest, fading to Coulomb as the arm moves (1 = on, 0 = Coulomb only)'),
-    'stab': ('–', 'stabilizer in Stabilize: 1 = PID, 3 = LQR (set by the controller choice above)'),
+    'stab': ('–', 'stabilizer in Stabilize: 1 = PID, 2 = pole placement, 3 = LQR (set by the controller choice above)'),
     'Kp1': ('duty/rad', 'PID: proportional gain on pendulum angle θ1'),
     'Kd1': ('duty·s/rad', 'PID: gain on pendulum speed θ̇1 (from the estimator)'),
     'Kp0': ('duty/rad', 'PID: proportional gain on arm error θ0 − r'),
     'Ki0': ('duty/(rad·s)', 'PID: integral gain on arm error θ0 − r (integral reset one period after each catch)'),
     'Kd0': ('duty·s/rad', 'PID: gain on arm speed θ̇0 (from the estimator)'),
+    'Kpp0': ('duty/rad', 'pole placement: gain on arm angle θ0 (duty = −Kpp·(x − [r 0 0 0]))'),
+    'Kpp1': ('duty/rad', 'pole placement: gain on pendulum angle θ1'),
+    'Kpp2': ('duty·s/rad', 'pole placement: gain on arm speed'),
+    'Kpp3': ('duty·s/rad', 'pole placement: gain on pendulum speed'),
 }
 READ_ONLY = {'Ts', 'rearm', 'modelArmSign', 'modelPendSign'}
 # Controller periods (firmware 1.7: onboard_rates.h). The LQR gain for each comes from the design's Q and R.
@@ -158,7 +173,7 @@ class OnboardPage:
     # ------------------------------------------------------------------ layout
     def build(self, v):
         a = self.app
-        a.text(v, 'The ESP32 runs the controller itself (firmware 1.13: LQR or PID balance, every 4, 2 or 1 ms, pendulum read at 1 kHz, all firmware trips active). '
+        a.text(v, 'The ESP32 runs the controller itself (firmware 1.14: PID, pole-placement or LQR balance, every 4, 2 or 1 ms, pendulum read at 1 kHz, all firmware trips active). '
                   'This page starts it, keeps the heartbeat, shows its state and records the run. '
                   'STOP / DISABLE, unticking the 12 V box or closing the app stops the motor (heartbeat within 300 ms).', small=True)
 
@@ -436,7 +451,7 @@ class OnboardPage:
             raise RuntimeError('Connect to firmware 1.6 or newer (onboard control)')
         entry = CONTROLLERS[self.controller.currentIndex()]
         if entry.get('needs') and entry['needs'] not in str(d.identity.get('onboardStabilizers', '')).split(','):
-            raise RuntimeError(f'{entry["label"]} needs firmware 1.13 or newer (this is {d.identity.get("firmware", "?")}); '
+            raise RuntimeError(f'{entry["label"]} needs firmware {entry.get("since", "1.13")} or newer (this is {d.identity.get("firmware", "?")}); '
                                'flash firmware/ first')
         a.authorize_run()                                  # DISARMED, 12 V box, centered, finite limits; enables motion
         if a.busy:
@@ -445,6 +460,8 @@ class OnboardPage:
         ts = self.period.currentData()
         if not any(abs(ts - p) < 1e-9 for p in periods):
             d.inhibit = True; raise ValueError(f'This firmware supports only {", ".join(f"{p * 1e3:g} ms" for p in periods)}; flash 1.7 for faster periods')
+        if entry['start'].get('stab') == 2 and abs(ts - 0.004) > 1e-9:
+            d.inhibit = True; raise ValueError('Pole placement is designed for the 4 ms controller period; choose 4 ms')
         if d.record:
             d.inhibit = True; raise RuntimeError('Finish the live recording (Live tab) before starting an onboard run')
         if self.pending_burst:

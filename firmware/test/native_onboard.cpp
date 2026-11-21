@@ -26,7 +26,7 @@ static int replay(const std::string& file,double stab) {
   if(!in){std::printf("missing %s\n",file.c_str());return 1;}
   std::string line;std::getline(in,line);
   // The design's defaults, as Simulink ran them: breakaway feedforward (1.8) and balance compensation (1.9) on.
-  // 1.13: the stabilizer the run was recorded with (3 LQR, 1 PID), as START_ONBOARD stab selects it
+  // 1.13: the stabilizer the run was recorded with (3 LQR, 1 PID, 2 pole placement since 1.14), as START_ONBOARD stab selects it
   OnboardController c;c.p.stab=stab;c.reset();
   double maxErr=0;size_t n=0,modeErr=0,firstBad=0;
   while(std::getline(in,line)) {
@@ -56,9 +56,15 @@ int main(int argc,char**argv) {
   fails+=replay(dir+"/onboard_replay_push.csv",3);
   fails+=replay(dir+"/onboard_replay_swingup_pid.csv",1);   // 1.13: PID stabilizer (stab_pid.slx)
   fails+=replay(dir+"/onboard_replay_push_pid.csv",1);
-  // 1.13: stabilizer choice: LQR by default, PID selectable, pole placement refused until it is ported
-  {OnboardParams p;std::string why;assert(p.stab==3&&p.valid(why));p.stab=1;assert(p.valid(why));p.stab=2;assert(!p.valid(why));p.stab=4;assert(!p.valid(why));
-   assert(OnboardParams().Kp1==design::pid_Kp1&&OnboardParams().Ki0==design::pid_Ki0);}
+  fails+=replay(dir+"/onboard_replay_swingup_pp.csv",2);    // 1.14: pole placement (stab_pole_placement.slx)
+  fails+=replay(dir+"/onboard_replay_push_pp.csv",2);
+  // stabilizer choice: LQR by default, PID (1.13) and pole placement (1.14) selectable, pole placement only at the
+  // 4 ms design period, anything else refused
+  {OnboardParams p;std::string why;assert(p.stab==3&&p.valid(why));p.stab=1;assert(p.valid(why));p.stab=2;assert(p.valid(why));
+   p.stab=4;assert(!p.valid(why));p.stab=0;assert(!p.valid(why));
+   p.stab=2;p.estKind=0;assert(p.setPeriod(0.002)&&!p.valid(why));p.stab=3;assert(p.valid(why));
+   assert(OnboardParams().Kp1==design::pid_Kp1&&OnboardParams().Ki0==design::pid_Ki0);
+   for(int k=0;k<4;k++)assert(OnboardParams().Kpp[k]==design::pp_K[k]);}
 
   // conversions: hanging reads +-pi, upright 0, a quarter turn of the arm is pi/2
   assert(std::abs(std::abs(pendAngle(2810,2810,-1))-3.14159265358979)<1e-9);

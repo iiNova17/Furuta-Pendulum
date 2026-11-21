@@ -82,7 +82,7 @@ class TwinPage:
             cb.toggled.connect(lambda on: self.extras_changed())
         row = W.QHBoxLayout(); gx.addLayout(row)
         row.addWidget(W.QLabel('Closed loop stabilizer'), 1)
-        self.closed_stab = W.QComboBox(); self.closed_stab.addItems(['LQR (stab 3)', 'PID (stab 1)']); row.addWidget(self.closed_stab)
+        self.closed_stab = W.QComboBox(); self.closed_stab.addItems(['LQR (stab 3)', 'PID (stab 1)', 'Pole placement (stab 2)']); row.addWidget(self.closed_stab)
         self.closed_resync = a.number(gx, 'Closed loop re-sync every (s, 0 = never)', 2, 0, 600, 1)
         self.closed_stab.currentIndexChanged.connect(lambda *_: self.extras_changed())
         self.closed_resync.valueChanged.connect(lambda *_: self.extras_changed())
@@ -158,7 +158,7 @@ class TwinPage:
             return None
         kw = {}
         if name == 'closed':
-            kw = {'stab': 3 if self.closed_stab.currentIndex() == 0 else 1, 'resync_s': self.closed_resync.value()}
+            kw = {'stab': (3, 1, 2)[self.closed_stab.currentIndex()], 'resync_s': self.closed_resync.value()}
         try:
             return cls(**kw)
         except TypeError:                                        # a class without these keywords: set them afterwards

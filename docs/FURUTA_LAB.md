@@ -1,7 +1,7 @@
 # Furuta Lab: user and developer manual
 
 Furuta Lab is the Windows desktop application of this repository (PySide6/Qt, Python 3.11). It talks to the
-FurutaWorkbench firmware (1.13) on the ESP32-S3 over a binary protocol on USB serial (460800 baud), shows the
+FurutaWorkbench firmware (1.14) on the ESP32-S3 over a binary protocol on USB serial (460800 baud), shows the
 sensors live, records runs, drives the motor under firmware safety limits, identifies the plant model, starts and
 supervises the controllers that run on the ESP32, and shows the rig and its models as a 3D digital twin.
 
@@ -30,7 +30,7 @@ The app has three jobs in the project workflow:
 | Mode | Where the control loop runs | What the app does | Status |
 | --- | --- | --- | --- |
 | Streaming / HIL | Simulink or MATLAB on the laptop | would stream the rig state to the laptop and send the duty back | not built; the app does not do it |
-| Onboard control | on the ESP32-S3, in a 1 kHz firmware loop; controller period 4, 2 or 1 ms (firmware 1.13: LQR or PID balance, swing-up, model observer) | starts the run, keeps the heartbeat, shows state, records | built and run on the rig |
+| Onboard control | on the ESP32-S3, in a 1 kHz firmware loop; controller period 4, 2 or 1 ms (firmware 1.14: PID, pole-placement or LQR balance, swing-up, model observer) | starts the run, keeps the heartbeat, shows state, records | built and run on the rig |
 
 What the app does in both cases is "streaming" in the sense that the firmware sends 50, 100 or 250 core records
 per second to the laptop (default 100 Hz, 250 Hz during onboard runs and estimation); the laptop never closes a
@@ -277,6 +277,8 @@ Group "2 - Run - MOVES MOTOR":
 | LQR balance only | swingUp false, stab 3 | hold the pendulum lightly near upright (catch light green), press Start, let go; leaving the catch region ends the run (ONBOARD_PENDULUM_LOST) |
 | Swing-up + PID balance | swingUp true, stab 1 | needs firmware 1.13 (HELLO `onboardStabilizers` contains `pid`) |
 | PID balance only | swingUp false, stab 1 | as LQR only; the arm integral is reset one period after the catch |
+| Swing-up + pole-placement balance | swingUp true, stab 2 | needs firmware 1.14 (`onboardStabilizers` contains `pp`); 4 ms period only |
+| Pole-placement balance only | swingUp false, stab 2 | as LQR only; 4 ms period only |
 
 - "Controller period": 4 ms (default, as designed and validated in Simulink), 2 ms, 1 ms (did not swing up on the rig).
 - "Record the run to data/runs (stream raised to 250 Hz for the run)" (on).
@@ -293,7 +295,7 @@ read with "Read from device", changed with "Apply edited values" (DISARMED only;
 "Restore design values", and "Measure controller CPU time on the MCU" (microseconds per step and share of 4/2/1 ms;
 an overrun trips CONTROL_OVERRUN). Knobs include LQR gains K0-K3, `velFc`, `fricGain`, catch/exit/safe angles
 (`catchTh1`, `catchW1`, `exitTh1`, `safeTh0`), the swing-up knobs (`E0`, `kE`, `aPush`, `wc`, `zc`, `aKick`, ...), and
-the PID gains `Kp1`, `Kd1`, `Kp0`, `Ki0`, `Kd0`. `Ts`, `rearm`, `modelArmSign`, `modelPendSign` are read-only; `swingUp`
+the PID gains `Kp1`, `Kd1`, `Kp0`, `Ki0`, `Kd0` and the pole-placement gains `Kpp0`-`Kpp3`. `Ts`, `rearm`, `modelArmSign`, `modelPendSign` are read-only; `swingUp`
 and `stab` are set by the controller choice. The values and the design come from section 7.5.
 
 What the start does (`OnboardPage.start`): checks controller needs, `authorize_run`, no live recording, no pending
@@ -321,8 +323,8 @@ Box "Extra ghosts (side by side, each on its own)" (all off by default):
 | Colour | Class | Shows |
 | --- | --- | --- |
 | orange | `FastResyncGhost` | the model re-synced every 0.2 s: short-horizon model error |
-| green | `ObserverGhost` | the controller's model observer (firmware 1.12/1.13, `est_observer_ref.m`) run on the stream: what the controller acts on |
-| violet | `ClosedLoopGhost` | the model with its own copy of the onboard controller (supervisor, swing-up, stabilizer, friction, clip and slew); choose "Closed loop stabilizer" LQR (stab 3) or PID (stab 1) and "Closed loop re-sync every (s, 0 = never)" 2 |
+| green | `ObserverGhost` | the controller's model observer (firmware 1.12-1.14, `est_observer_ref.m`) run on the stream: what the controller acts on |
+| violet | `ClosedLoopGhost` | the model with its own copy of the onboard controller (supervisor, swing-up, stabilizer, friction, clip and slew); choose "Closed loop stabilizer" LQR (stab 3), PID (stab 1) or pole placement (stab 2) and "Closed loop re-sync every (s, 0 = never)" 2 |
 
 Extra ghosts are drawn only, not forwarded over UDP. A ghost that raises an exception is switched off with a message.
 
@@ -613,7 +615,7 @@ the files are in `desktop/scripts/`.
 | FAULT OVERCURRENT / ADC_INVALID_OR_CLIPPED | current above the trip for 10 ms, or ADC beyond 100-3100 mV (about +3.2 A); check the 12 V, the sensor zero, the load; "Ignore the current sensor" is the documented but unsafe override |
 | FAULT PEND_INVALID, "Pendulum reading invalid" | magnet status or I2C reading bad or older than 20 ms; check the AS5600 magnet distance and the cable |
 | FAULT CONTROL_OVERRUN | the 1 ms loop overran; use a slower controller period; see "Measure controller CPU time on the MCU" |
-| "<controller> needs firmware 1.13 or newer" | flash the current firmware |
+| "<controller> needs firmware 1.13 or newer" (PID) or "1.14 or newer" (pole placement) | flash the current firmware |
 | "This firmware supports only ... ms; flash 1.7 for faster periods" | choose a supported controller period |
 | Onboard start: signs differ from the model | "Set profile signs to the model's (armSign +1, pendSign -1)", then do the passive sign check on the Live tab |
 | Onboard run ends at once with ONBOARD_SAFE_STOP / ONBOARD_PENDULUM_LOST | arm beyond `safeTh0`, or balance-only started outside the catch region (light not green) |
