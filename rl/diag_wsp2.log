@@ -1,0 +1,15 @@
+window ticks 10-42 offset -0.30: mean 0.3438 median 0.372
+window ticks 10-42 offset -0.15: mean 0.3441 median 0.372
+window ticks 10-42 offset +0.00: mean 0.3448 median 0.374
+window ticks 10-42 offset +0.15: mean 0.3461 median 0.376
+window ticks 10-42 offset +0.30: mean 0.3567 median 0.380
+window ticks 10-25 offset -0.30: mean 0.3455 median 0.376
+window ticks 10-25 offset -0.15: mean 0.3453 median 0.376
+window ticks 10-25 offset +0.00: mean 0.3448 median 0.374
+window ticks 10-25 offset +0.15: mean 0.3453 median 0.374
+window ticks 10-25 offset +0.30: mean 0.3466 median 0.376
+window ticks 26-42 offset -0.30: mean 0.3438 median 0.372
+window ticks 26-42 offset -0.15: mean 0.3442 median 0.372
+window ticks 26-42 offset +0.00: mean 0.3448 median 0.374
+window ticks 26-42 offset +0.15: mean 0.3459 median 0.376
+window ticks 26-42 offset +0.30: mean 0.3469 median 0.376

@@ -1,0 +1,27 @@
+n=3 r=0: 2.700
+n=3 r=1: 2.700
+n=4 r=0: 0.392
+n=4 r=1: 0.436
+n=5 r=0: 0.576
+n=5 r=1: 0.500
+{"arm_deg": 80.0, "resid": 1, "t": 0.392, "arm_max_deg": 50.81474577486572, "levels": [0.44, -0.92, 0.83, 0.22], "ends_ms": [120, 252, 468], "secs": 190.95021438598633}
+  t   4 ms th0    0.0 th1  -180.0 req  0.39 got  0.39
+  t  24 ms th0    2.3 th1  -177.5 req  0.39 got  0.39
+  t  44 ms th0    7.1 th1  -172.5 req  0.39 got  0.39
+  t  64 ms th0   13.5 th1  -166.4 req  0.39 got  0.39
+  t  84 ms th0   21.0 th1  -160.0 req  0.39 got  0.39
+  t 104 ms th0   29.0 th1  -154.0 req  0.39 got  0.39
+  t 124 ms th0   37.4 th1  -149.0 req -0.82 got -0.57
+  t 144 ms th0   40.8 th1  -150.3 req -0.82 got -0.82
+  t 164 ms th0   35.4 th1  -161.4 req -0.82 got -0.82
+  t 184 ms th0   24.4 th1  -178.8 req -0.82 got -0.82
+  t 204 ms th0    9.9 th1   160.5 req -0.82 got -0.82
+  t 224 ms th0   -6.6 th1   138.3 req -0.82 got -0.82
+  t 244 ms th0  -24.2 th1   115.7 req -0.82 got -0.82
+  t 264 ms th0  -41.6 th1    94.8 req  0.75 got  0.45
+  t 284 ms th0  -50.4 th1    77.8 req  0.75 got  0.75
+  t 304 ms th0  -49.1 th1    62.8 req  0.75 got  0.75
+  t 324 ms th0  -41.7 th1    48.6 req  0.75 got  0.75
+  t 344 ms th0  -30.2 th1    35.4 req  0.75 got  0.75
+  t 364 ms th0  -16.1 th1    23.7 req  0.75 got  0.75
+  t 384 ms th0   -0.4 th1    13.6 req  0.75 got  0.75

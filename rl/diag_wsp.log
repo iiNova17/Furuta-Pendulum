@@ -1,0 +1,11 @@
+{"n_hang": 28, "median_tc_train_hang": 0.378, "units": [28, 16, 20, 29, 26, 23], "effect_size": [0.5, 0.34, -0.3, -0.3, 0.29, -0.27], "W3_on_units": [0.908, 0.795, -1.281, 1.219, -0.3, 1.061], "dK": [0.291, 0.407, -0.433, -0.715, 0.167, -0.154], "a_fast_mean": -0.13371219993080866, "a_slow_mean": -0.08857805841228833, "W3.dK": 0.05766679498723315}
+train orig 0.3471 {'caught': 1.0, 'med': 0.374, 'mean': 0.3448, 'ipeak': 3.5186, 'armw': 63.114} 3s
+train dir alpha -1.0 0.3634 {'caught': 1.0, 'med': 0.376, 'mean': 0.3611, 'ipeak': 3.5425, 'armw': 65.2857} 3s
+train dir alpha -0.5 0.3473 {'caught': 1.0, 'med': 0.374, 'mean': 0.3449, 'ipeak': 3.496, 'armw': 64.4707} 3s
+train dir alpha +0.5 0.3496 {'caught': 1.0, 'med': 0.376, 'mean': 0.347, 'ipeak': 3.5654, 'armw': 62.255} 4s
+train dir alpha +1.0 0.368 {'caught': 1.0, 'med': 0.382, 'mean': 0.3647, 'ipeak': 3.5964, 'armw': 60.4082} 4s
+train dir alpha +2.0 0.4582 {'caught': 1.0, 'med': 0.392, 'mean': 0.4554, 'ipeak': 3.5141, 'armw': 65.4401} 4s
+train RANDOM alpha -0.5 0.347 {'caught': 1.0, 'med': 0.376, 'mean': 0.3446, 'ipeak': 3.5534, 'armw': 61.8478}
+HOLD orig   cost 0.3647 {'caught': 1.0, 'med': 0.38, 'mean': 0.3614, 'ipeak': 3.5945, 'armw': 62.8965} 7s
+HOLD edit   cost 0.3724 {'caught': 1.0, 'med': 0.38, 'mean': 0.3692, 'ipeak': 3.5982, 'armw': 64.7998} 9s
+HOLD random cost 0.3686 {'caught': 1.0, 'med': 0.378, 'mean': 0.3656, 'ipeak': 3.5796, 'armw': 61.665} 11s
