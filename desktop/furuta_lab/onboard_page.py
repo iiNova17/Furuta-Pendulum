@@ -69,6 +69,24 @@ CONTROLLERS = [
             'Expected: it stays up and the arm drifts slowly by about ±20° (friction limit cycle with fricGain 0).'},
 ]
 
+# One-click presets (rig numbers of 12 Dec 2026, firmware 1.18, the RL policy compiled into the firmware). Choosing one OVERRIDES the
+# controller, period, profile limits (maxDuty, slew, run length) and the onboard iLimit knob when Start is pressed.
+PRESETS = [
+    {'key': 'none', 'label': '- none: use the settings below -', 'how': ''},
+    {'key': 'fastest', 'label': 'Fastest: RL swing-up, 90 % duty + 2.0 A current limiter', 'controller': 'rl_swingup_pid',
+     'duty': 0.9, 'iLimit': 2.0, 'seconds': 10., 'needs_fw': '1.18',
+     'how': 'Rig: caught after 0.37-0.40 s (median 0.38 s), peak current about 1.9 A, arm up to about 60 deg; 12 of 13 runs held with PID. '
+            'Sets controller RL swing-up + PID, 4 ms, maxDuty 90 %, slew 100 /s, run length 10 s, iLimit 2.0 A. Needs firmware 1.18.'},
+    {'key': 'small_pwm', 'label': 'Fastest at small PWM: RL swing-up, 50 % duty', 'controller': 'rl_swingup_pid',
+     'duty': 0.5, 'iLimit': 0.0, 'seconds': 10., 'needs_fw': '1.15',
+     'how': 'Rig: caught after 0.72 s, peak current about 1.6 A, 3 of 3 runs. Sets controller RL swing-up + PID, 4 ms, maxDuty 50 %, slew 100 /s, '
+            'run length 10 s, iLimit off.'},
+    {'key': 'regular', 'label': 'Regular: energy-law swing-up + PID, 50 % duty', 'controller': 'swingup_pid',
+     'duty': 0.5, 'iLimit': 0.0, 'seconds': 20., 'needs_fw': '1.13',
+     'how': 'The original recommended swing-up, no learned correction. Rig: slow and unreliable at 50 % duty (4.2 s once, no catch within 6 s in 5 of 5 '
+            'runs on 12 Dec). Sets controller swing-up + PID, 4 ms, maxDuty 50 %, slew 100 /s, run length 20 s, iLimit off.'},
+]
+
 # knob -> (unit, meaning). Unknown knobs from a newer firmware are still listed and editable.
 KNOBS = {
     'K0': ('duty/rad', 'LQR gain on arm angle θ0 (duty = −K·(x − [r 0 0 0]))'),
@@ -216,6 +234,9 @@ class OnboardPage:
         self.sign_button = a.button(g, 'Set profile signs to the model’s (armSign +1, pendSign −1)', self.set_signs)
 
         g = a.group(v, '2 · Run — MOVES MOTOR')
+        g.addWidget(W.QLabel('Preset (overrides the controller, period, duty limit and current limiter when Start is pressed)'))
+        self.preset = W.QComboBox(); self.preset.addItems([p['label'] for p in PRESETS]); g.addWidget(self.preset)
+        self.preset_how = a.text(g, '', small=True); self.preset.currentIndexChanged.connect(self.preset_changed)
         self.controller = W.QComboBox(); self.controller.addItems([c['label'] for c in CONTROLLERS]); g.addWidget(self.controller)
         self.how = a.text(g, '', small=True); self.controller.currentIndexChanged.connect(self.controller_changed); self.controller_changed()
         self.period = W.QComboBox(); g.addWidget(W.QLabel('Controller period'))
@@ -248,6 +269,17 @@ class OnboardPage:
         a.button(g, 'Measure controller CPU time on the MCU', self.bench)
         a.text(g, 'Design values come from matlab/simulink_r2026a/controllers/hybrid/ctrl_hybrid_design.m (export_onboard). '
                   'Knobs can only be changed while DISARMED.', small=True)
+
+    def preset_changed(self, *_):
+        p = PRESETS[self.preset.currentIndex()]
+        self.preset_how.setText(p['how'])
+        if p['key'] == 'none':
+            return
+        keys = [c['key'] for c in CONTROLLERS]; self.controller.setCurrentIndex(keys.index(p['controller']))
+        for k in range(self.period.count()):
+            if abs(self.period.itemData(k) - 0.004) < 1e-9:
+                self.period.setCurrentIndex(k)
+        self.rec_duty.setValue(p['duty'] * 100); self.rec_slew.setValue(10000); self.no_limit.setChecked(False); self.rec_seconds.setValue(p['seconds'])
 
     def controller_changed(self, *_):
         self.how.setText(CONTROLLERS[self.controller.currentIndex()]['how'])
@@ -468,6 +500,11 @@ class OnboardPage:
         a = self.app; d = a.device
         if not self.supported():
             raise RuntimeError('Connect to firmware 1.6 or newer (onboard control)')
+        preset = PRESETS[self.preset.currentIndex()]
+        if preset['key'] != 'none':
+            self.preset_changed()                              # the preset wins over whatever the combos show
+            if preset['iLimit'] > 0 and 'iLimit' not in (self.params or d.onboard_params() or {}):
+                raise RuntimeError(f'{preset["label"]} needs firmware {preset["needs_fw"]} or newer (this is {d.identity.get("firmware", "?")}); flash firmware/ first')
         entry = CONTROLLERS[self.controller.currentIndex()]
         if entry.get('needs') and entry['needs'] not in str(d.identity.get('onboardStabilizers', '')).split(','):
             raise RuntimeError(f'{entry["label"]} needs firmware {entry.get("since", "1.13")} or newer (this is {d.identity.get("firmware", "?")}); '
@@ -502,9 +539,14 @@ class OnboardPage:
                 if (info.get('active') or info.get('pending')) and d.cancel_burst() is not None:
                     notes.append('a left-over device capture was cancelled')
                 # Profile changes must happen before recording starts (the MCU refuses them while recording).
+                if preset['key'] != 'none':
+                    c = copy.deepcopy(d.config); c.update(maxDuty=preset['duty'], slewPerSecond=100., maxDuration=preset['seconds'])
+                    d.apply(c); notes.append(f'preset "{preset["key"]}": maxDuty {preset["duty"] * 100:g} %, slew 100 /s, run length {preset["seconds"]:g} s')
                 if record and d.config.get('streamHz') != STREAM_HZ:
                     c = copy.deepcopy(d.config); c['streamHz'] = STREAM_HZ; d.apply(c); notes.append(f'stream {STREAM_HZ} Hz')
                 params = d.onboard_params()
+                if preset['key'] != 'none' and 'iLimit' in params and abs(params['iLimit'] - preset['iLimit']) > 1e-9:
+                    params = d.onboard_params({'iLimit': preset['iLimit']}); notes.append(f'current limiter {preset["iLimit"]:g} A' if preset['iLimit'] else 'current limiter off')
                 if abs(params.get('Ts', 0.004) - ts) > 1e-9:
                     params = d.onboard_params({'Ts': ts}); notes.append(f'controller period {ts * 1e3:g} ms (design LQR gain for it)')
                 armed_s = None
@@ -514,7 +556,7 @@ class OnboardPage:
                     armed_s = round(min(limit, .95 * BURST_BUDGET / per_s), 1)
                     d.arm_burst(armed_s); armed = True; notes.append(f'high-rate capture armed for {armed_s:g} s')
                 meta = a.metadata() | {'purpose': 'onboard', 'controller': entry['key'], 'controller_label': entry['label'],
-                                       'start': entry['start'], 'controller_period_s': ts, 'onboard_params': copy.deepcopy(params),
+                                       'start': entry['start'], 'preset': preset['key'], 'controller_period_s': ts, 'onboard_params': copy.deepcopy(params),
                                        'burst_seconds': armed_s}
                 if path:
                     d.start_record(path, meta)

@@ -637,3 +637,15 @@ the files are in `desktop/scripts/`.
 | 1.18 | Model-current limiter `iLimit` [A] on the onboard duty (0 = off, runtime, not saved): duty clipped to `[(-iLimit Rm + Kb w) / Vs, (iLimit Rm + Kb w) / Vs]`. | knob table (onboard controller page), `rl/rig_run.py --i-limit` |
 
 Also changed: SafeStop `safeTh0` 100 deg -> 122 deg (design default, `ctrl_hybrid_design.m`), travel limit 510 -> 540 counts (129.9 deg, saved in the profile on the rig). The controller list has the RL swing-up with PID, LQR and pole-placement balance; the "how" texts hold the rig numbers of 12 Dec 2026. Rig results and the analysis behind them: `rl/HANDOFF.md`, `docs/LIT_TABLE_swingup.md`, `rl/floor_results.md`.
+
+### Preset dropdown (onboard controller page, section 2)
+
+A "Preset" dropdown above the controller list sets everything for a run when Start is pressed (it overrides the controller, period, profile limits and the onboard `iLimit` knob; choose "none" to use the settings below):
+
+| preset | controller | maxDuty | iLimit | rig result (12 Dec 2026) |
+|---|---|---|---|---|
+| Fastest | RL swing-up + PID, 4 ms | 90 % | 2.0 A | caught 0.37-0.40 s (median 0.38 s), about 1.9 A; needs firmware 1.18 |
+| Fastest at small PWM | RL swing-up + PID, 4 ms | 50 % | off | caught 0.72 s, about 1.6 A |
+| Regular | energy-law swing-up + PID, 4 ms | 50 % | off | slow and unreliable on the rig (4.2 s once, no catch in 6 s in 5 of 5 runs) |
+
+Each preset also sets slew 100 /s and the run length (10 s; 20 s for Regular); the values go to the device RAM only, a restart restores the saved profile. The run's manifest records the preset key (`metadata.preset`). Tests: `test_onboard_presets`, `test_onboard_preset_start_applies_everything`.
