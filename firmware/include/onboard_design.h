@@ -20,7 +20,7 @@ constexpr double fricStick = 1;        // 1.9: breakaway part of the balance com
 constexpr double catchTh1 = 0.3490658503988659;
 constexpr double catchW1 = 8;
 constexpr double exitTh1 = 0.6108652381980153;
-constexpr double safeTh0 = 1.7453292519943295;
+constexpr double safeTh0 = 2.129301687433082;   // 122 deg (100 deg until 2026-12-12). The travel limit (profile travelCounts, 540 counts = 129.9 deg) is the hard backstop; the mechanical span is about +-135 deg
 constexpr double rearm = 0;
 constexpr double sw_E0 = 0.048000000000000001;
 constexpr double sw_k_E = 21;

@@ -140,17 +140,22 @@ struct Controller {
   // Where a run's duty request comes from: an uploaded experiment, or a closed-loop controller
   // (Onboard: include/onboard.h, set every controller period through `external`). The safety
   // checks, clip, slew and reversal logic below are the same for every source.
-  enum class Source:uint8_t { Experiment,Onboard };
-  State state=State::Disarmed;Config cfg;Experiment experiment;Source source=Source::Experiment;double external=0;
+  enum class Source:uint8_t { Experiment,Onboard,Host };   // Host (1.16): the laptop (MATLAB/Simulink) sends the duty
+  State state=State::Disarmed;Config cfg;Experiment experiment;Source source=Source::Experiment;double external=0;uint64_t hostStamp=0;uint32_t hostTimeoutMs=50;
   int64_t center=0;bool centered=false;uint64_t session=0,lastHeartbeat=0,started=0,lastTick=0,tripSince=0,reverseUntil=0;
-  uint32_t run=0;double requested=0,applied=0;std::string fault;uint32_t flags=0;
+  uint32_t run=0;double requested=0,applied=0;
+  // 1.17: the ADC cutoff (3100 mV ~ +3.2 A on this board) no longer faults at once, only after kSatMs of continuous saturation,
+  // and a model-based current estimate (applied duty, arm speed) trips independently of the sensor: it still sees what the
+  // clipped ADC cannot. Motor constants from data/estimation (model_params.json: Rm, Kb); the model reads ~10-20 % high.
+  static constexpr double kRm=2.6915932,kKb=0.44274391,kSatMs=30,kModelTripA=5.0,kModelTripMs=10;
+  uint64_t satSince=0,modelSince=0;std::string fault;uint32_t flags=0;
   void stop(){applied=requested=0;if(state!=State::Fault)state=State::Disarmed;session=0;reverseUntil=0;}
   void fail(const char*s){applied=requested=0;state=State::Fault;fault=s;session=0;}
   bool arm(uint64_t s,uint64_t now,std::string&w) {
     if(state!=State::Disarmed||!fault.empty()||!centered||!s||cfg.maxDuty<=0||cfg.travelCounts<=0){w="Disarmed state, cleared fault, centered arm and commissioned limits required";return false;}
     if(cfg.currentChecks&&cfg.currentTripA>0&&!std::isfinite(cfg.currentZeroMv)){w="Current trip requires zero calibration";return false;}
     if(!cfg.valid(w))return false;
-    session=s;lastHeartbeat=now;state=State::Armed;return true;
+    session=s;lastHeartbeat=now;satSince=modelSince=0;state=State::Armed;return true;
   }
   bool start(uint64_t now,std::string&w) {
     if(state!=State::Armed){w="ARM required";return false;}
@@ -160,7 +165,7 @@ struct Controller {
   // Closed-loop run: the duty request is `external`; the run ends after cfg.maxDuration.
   bool startExternal(uint64_t now,Source s,std::string&w) {
     if(state!=State::Armed){w="ARM required";return false;}
-    source=s;external=0;started=lastTick=now;tripSince=0;run++;state=State::Running;return true;
+    source=s;external=0;hostStamp=now;started=lastTick=now;tripSince=0;run++;state=State::Running;return true;
   }
   // mv is the latest (oversampled) conversion, used for clip/validity checks.
   // tripMv is the MCU-filtered current used for the overcurrent trip; when it
@@ -171,13 +176,19 @@ struct Controller {
     if(!encoderOk){fail("ENCODER_INVALID");return;}
     if(std::abs((double)(count-center))>cfg.travelCounts){fail("ARM_TRAVEL");return;}
     if(cfg.velocityCountsPerSecond>0&&std::abs(cps)>cfg.velocityCountsPerSecond){fail("ARM_VELOCITY");return;}
-    if(cfg.currentChecks&&(adcAge>20000||!std::isfinite(mv)||mv<100||mv>3100)){fail("ADC_INVALID_OR_CLIPPED");return;}
+    if(cfg.currentChecks&&(adcAge>20000||!std::isfinite(mv)||mv<100)){fail("ADC_INVALID_OR_CLIPPED");return;}
+    if(cfg.currentChecks&&mv>3100){if(!satSince)satSince=now;if(now-satSince>(uint64_t)(kSatMs*1000)){fail("ADC_CLIPPED_TOO_LONG");return;}}else satSince=0;
+    if(cfg.currentChecks&&std::isfinite(cfg.countsPerRev)&&cfg.countsPerRev>0){      // model current: i = (d Vs - Kb w0) / Rm
+      const double w0=cfg.armSign*cps*2*3.14159265358979323846/cfg.countsPerRev,iModel=(applied*cfg.assumedBusV-kKb*w0)/kRm;
+      if(std::abs(iModel)>kModelTripA){if(!modelSince)modelSince=now;if(now-modelSince>=(uint64_t)(kModelTripMs*1000)){fail("MODEL_OVERCURRENT");return;}}else modelSince=0;
+    }
     const double tm=std::isfinite(tripMv)?tripMv:mv;
     if(cfg.currentChecks&&cfg.currentTripA>0&&std::abs((tm-cfg.currentZeroMv)/cfg.sensitivityMvA)>cfg.currentTripA) {
       if(!tripSince)tripSince=now;
       if(now-tripSince>=cfg.currentTripMs*1000){fail("OVERCURRENT");return;}
     }else tripSince=0;
     if(state!=State::Running)return;
+    if(source==Source::Host&&now-hostStamp>hostTimeoutMs*1000ULL){fail("HOST_TIMEOUT");return;}   // 1.16: no duty from the laptop
     // Experiments end with their sequence; closed-loop runs at maxDuration, or never when it is 0 (heartbeat,
     // STOP and every trip still apply).
     const double length=source==Source::Experiment?experiment.duration():cfg.maxDuration;

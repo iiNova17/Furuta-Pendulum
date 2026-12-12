@@ -38,7 +38,7 @@ D.est.sub = 1;                       % RK4 substeps per tick in the observer's m
 D.sup.catch_th1 = deg2rad(20);       % TODO SwingUp -> Stabilize when |theta1| < catch_th1 ...
 D.sup.catch_w1 = 8;                  % TODO ... and |dtheta1| < catch_w1 [rad/s]  (capture region)
 D.sup.exit_th1 = deg2rad(35);        % TODO Stabilize -> SwingUp when |theta1| > exit_th1
-D.sup.safe_th0 = deg2rad(100);       % TODO any -> SafeStop when |theta0| > safe_th0 (keep it below
+D.sup.safe_th0 = deg2rad(122);       % TODO any -> SafeStop when |theta0| > safe_th0 (keep it below
                                      %      the firmware's 120 deg ARM_TRAVEL trip)
 D.sup.rearm = 0;                     % 1: SafeStop -> SwingUp once the arm is back and the pendulum
                                      % hangs still; 0: stay stopped (e-stop behaviour)

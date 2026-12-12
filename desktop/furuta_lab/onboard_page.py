@@ -27,6 +27,24 @@ CONTROLLERS = [
             'the LQR; after a push the pendulum settles about twice as fast as with the LQR (ITAE 0.08 vs 0.16), current about '
             '1.4 A for a moment at the catch. On the rig (21 Nov) the best of the tested controllers: 1.2 deg pendulum rms, '
             'settled 0.26 s after the catch, arm centered, all four test pushes recovered. Needs firmware 1.13.'},
+    {'key': 'rl_swingup_pid', 'label': 'RL swing-up + PID balance', 'start': {'swingUp': True, 'stab': 1, 'swKind': 1},
+     'needs': 'pid', 'needs_swingup': 'rl', 'since': '1.15',
+     'how': 'Start with the pendulum <b>hanging at rest</b> and the arm centered. The energy law plus a learned correction '
+            '(rl/, 32x32 residual policy trained on the rig-refitted plant) swings it up, then the PID catches and balances it. '
+            'Rig (12 Dec, firmware 1.18, profile maxDuty 0.9, model-current limiter iLimit 2.0 A): caught after 0.37-0.40 s, '
+            'peak current about 1.9 A, arm up to about 60° while swinging; 12 of 13 runs held. Without the limiter (maxDuty 0.75) '
+            'the same policy catches in 0.40 s at about 3.1 A. The old gentler policy took 0.72 s at maxDuty 0.5. Set iLimit in the '
+            'knob table below (0 = off); keep a hand near STOP. 4 ms only. Needs firmware 1.15 (iLimit: 1.18).'},
+    {'key': 'rl_swingup_lqr', 'label': 'RL swing-up + LQR balance', 'start': {'swingUp': True, 'stab': 3, 'swKind': 1},
+     'needs': 'lqr', 'needs_swingup': 'rl', 'since': '1.15',
+     'how': 'As the RL swing-up above, with the LQR catching and balancing. Rig (12 Dec): 5 of 5 runs caught after 0.38-0.40 s '
+            'and held; pendulum 1.6° rms, arm worst 37° from centre, the least duty chatter of the three balance laws. '
+            'Few runs: see the comparison before relying on it. 4 ms only.'},
+    {'key': 'rl_swingup_pp', 'label': 'RL swing-up + pole-placement balance', 'start': {'swingUp': True, 'stab': 2, 'swKind': 1},
+     'needs': 'pp', 'needs_swingup': 'rl', 'since': '1.15',
+     'how': 'As the RL swing-up above, with pole placement catching and balancing. Rig (12 Dec): 9 of 10 runs held (one lost '
+            'after the catch); pendulum 2.4° rms, the arm stays within about 19° of centre (tightest of the three), more duty '
+            'chatter than the LQR. 4 ms only.'},
     {'key': 'pid', 'label': 'PID balance only', 'start': {'swingUp': False, 'stab': 1}, 'needs': 'pid', 'since': '1.13',
      'how': 'Hold the pendulum lightly <b>near upright</b> (catch-region light green), press Start, then let go. The PID '
             'balances; if the pendulum leaves the catch region the run ends (ONBOARD_PENDULUM_LOST). The arm integral is reset '
@@ -76,6 +94,7 @@ KNOBS = {
     'wFric': ('rad/s', 'smoothing of the arm friction sign'),
     'iMax': ('A', 'swing-up current limit'),
     'uMax': ('duty', 'swing-up duty limit'),
+    'iLimit': ('A', 'model-current limiter on the onboard duty (firmware 1.18; 0 = off): the duty is clipped so |(duty·Vs − Kb·ω)/Rm| stays below this; back-EMF aware, so much less current than a plain duty ceiling at the same speed (rig: 2.0 A gives the 0.38 s catch at about 1.9 A)'),
     'tsp': ('A', 'arm breakaway friction, positive (measured dead zone 13 %)'),
     'tsn': ('A', 'arm breakaway friction, negative (measured dead zone 14 %)'),
     'stickGain': ('–', 'breakaway feedforward in the swing-up (1 = on, 0 = the 1.7 law)'),
@@ -407,10 +426,10 @@ class OnboardPage:
                            'modelArmSign': 'arm sign the model was identified with', 'modelPendSign': 'pendulum sign the model was identified with'}.get(name, meaning)
             item = W.QTableWidgetItem(name); item.setFlags(item.flags() & ~QtCore.Qt.ItemIsEditable); self.table.setItem(r, 0, item)
             val = W.QTableWidgetItem(str(value).lower() if isinstance(value, bool) else f'{value:.10g}')
-            if name in READ_ONLY or name in ('swingUp', 'stab'):
+            if name in READ_ONLY or name in ('swingUp', 'stab', 'swKind'):
                 val.setFlags(val.flags() & ~QtCore.Qt.ItemIsEditable)
             self.table.setItem(r, 1, val)
-            for col, text in ((2, unit), (3, meaning if name not in ('swingUp', 'stab') else 'set by the controller choice above')):
+            for col, text in ((2, unit), (3, meaning if name not in ('swingUp', 'stab', 'swKind') else 'set by the controller choice above')):
                 it = W.QTableWidgetItem(text); it.setFlags(it.flags() & ~QtCore.Qt.ItemIsEditable); self.table.setItem(r, col, it)
         self.table.resizeColumnsToContents()
         self.app.report('Controller knobs', f'{len(self.params)} values read from the device.')
@@ -419,7 +438,7 @@ class OnboardPage:
         out = {}
         for r in range(self.table.rowCount()):
             name = self.table.item(r, 0).text()
-            if name in READ_ONLY or name in ('swingUp', 'stab'):
+            if name in READ_ONLY or name in ('swingUp', 'stab', 'swKind'):
                 continue
             text = self.table.item(r, 1).text().strip()
             try:
@@ -453,7 +472,13 @@ class OnboardPage:
         if entry.get('needs') and entry['needs'] not in str(d.identity.get('onboardStabilizers', '')).split(','):
             raise RuntimeError(f'{entry["label"]} needs firmware {entry.get("since", "1.13")} or newer (this is {d.identity.get("firmware", "?")}); '
                                'flash firmware/ first')
-        a.authorize_run()                                  # DISARMED, 12 V box, centered, finite limits; enables motion
+        if entry.get('needs_swingup') and entry['needs_swingup'] not in str(d.identity.get('onboardSwingUps', '')).split(','):
+            # older firmware ignores swKind and would quietly run the plain energy law
+            raise RuntimeError(f'{entry["label"]} needs firmware {entry.get("since")} or newer (this is {d.identity.get("firmware", "?")}); '
+                               'flash firmware/ first')
+        if entry['start'].get('swKind') and abs(self.period.currentData() - 0.004) > 1e-9:
+            raise ValueError('The RL swing-up is trained for the 4 ms controller period; choose 4 ms')
+        a.authorize_run()                                 # DISARMED, 12 V box, centered, finite limits; enables motion
         if a.busy:
             d.inhibit = True; raise RuntimeError('Wait for the current task or cancel it')
         periods = d.identity.get('onboardPeriods') or [0.004]
