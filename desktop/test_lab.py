@@ -274,7 +274,7 @@ class LabTests(unittest.TestCase):
         self.assertTrue((tmp/'runs'/'run1'/'burst'/'capture.npz').exists())
         d.ready=d.connected=False;d.port=None;w.close()
     def test_onboard_preset_start_applies_everything(self):
-        """Preset 'fastest' + Start: maxDuty 0.9, slew 100/s, run length 10 s, iLimit 2.0 A, RL swing-up + PID at 4 ms, recorded in the metadata."""
+        """Preset 'fastest' + Start: maxDuty 0.9, slew 100/s, no run-length limit, iLimit 2.0 A, RL swing-up + PID at 4 ms, recorded in the metadata."""
         import tempfile,time as _t
         from PySide6.QtWidgets import QApplication
         from furuta_lab.app import LabApp
@@ -300,7 +300,7 @@ class LabTests(unittest.TestCase):
         p.start();end=_t.monotonic()+5
         while w.busy and _t.monotonic()<end:app.processEvents();_t.sleep(.01)
         self.assertEqual(started[0]['swingUp'],True);self.assertEqual(started[0]['stab'],1);self.assertEqual(started[0]['swKind'],1)
-        self.assertAlmostEqual(d.config['maxDuty'],.9);self.assertEqual(d.config['slewPerSecond'],100.);self.assertEqual(d.config['maxDuration'],10.)
+        self.assertAlmostEqual(d.config['maxDuty'],.9);self.assertEqual(d.config['slewPerSecond'],100.);self.assertEqual(d.config['maxDuration'],0.)
         self.assertEqual(knobs['iLimit'],2.0)
         meta=json.loads((tmp/'runs'/'run1'/'manifest.json').read_text())['metadata'];self.assertEqual(meta['preset'],'fastest')
         d.finish_record();p.active=False;d.ready=d.connected=False;d.port=None;w.close()

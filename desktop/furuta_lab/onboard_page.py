@@ -74,17 +74,18 @@ CONTROLLERS = [
 PRESETS = [
     {'key': 'none', 'label': '- none: use the settings below -', 'how': ''},
     {'key': 'fastest', 'label': 'Fastest: RL swing-up, 90 % duty + 2.0 A current limiter', 'controller': 'rl_swingup_pid',
-     'duty': 0.9, 'iLimit': 2.0, 'seconds': 10., 'needs_fw': '1.18',
+     'duty': 0.9, 'iLimit': 2.0, 'seconds': 0., 'needs_fw': '1.18',
      'how': 'Rig: caught after 0.37-0.40 s (median 0.38 s), peak current about 1.9 A, arm up to about 60 deg; 12 of 13 runs held with PID. '
-            'Sets controller RL swing-up + PID, 4 ms, maxDuty 90 %, slew 100 /s, run length 10 s, iLimit 2.0 A. Needs firmware 1.18.'},
+            'Sets controller RL swing-up + PID, 4 ms, maxDuty 90 %, slew 100 /s, no run-length limit (STOP ends it), iLimit 2.0 A. Needs firmware 1.18.'},
     {'key': 'small_pwm', 'label': 'Fastest at small PWM: RL swing-up, 50 % duty', 'controller': 'rl_swingup_pid',
-     'duty': 0.5, 'iLimit': 0.0, 'seconds': 10., 'needs_fw': '1.15',
+     'duty': 0.5, 'iLimit': 0.0, 'seconds': 0., 'needs_fw': '1.15',
      'how': 'Rig: caught after 0.72 s, peak current about 1.6 A, 3 of 3 runs. Sets controller RL swing-up + PID, 4 ms, maxDuty 50 %, slew 100 /s, '
-            'run length 10 s, iLimit off.'},
+            'no run-length limit (STOP ends it), iLimit off.'},
     {'key': 'regular', 'label': 'Regular: energy-law swing-up + PID, 50 % duty', 'controller': 'swingup_pid',
-     'duty': 0.5, 'iLimit': 0.0, 'seconds': 20., 'needs_fw': '1.13',
-     'how': 'The original recommended swing-up, no learned correction. Rig: slow and unreliable at 50 % duty (4.2 s once, no catch within 6 s in 5 of 5 '
-            'runs on 12 Dec). Sets controller swing-up + PID, 4 ms, maxDuty 50 %, slew 100 /s, run length 20 s, iLimit off.'},
+     'duty': 0.5, 'iLimit': 0.0, 'seconds': 0., 'needs_fw': '1.13',
+     'how': 'The original recommended swing-up, no learned correction. Rig, 12 Dec: caught after 2.7 s in the app; with the script and a 6 s limit it caught after 4.2 s once '
+            'and not at all in 5 of 5 runs, so expect 2.5 s or more and some misses. Sets controller swing-up + PID, 4 ms, maxDuty 50 %, slew 100 /s, '
+            'no run-length limit (STOP ends it), iLimit off.'},
 ]
 
 # knob -> (unit, meaning). Unknown knobs from a newer firmware are still listed and editable.
@@ -279,7 +280,9 @@ class OnboardPage:
         for k in range(self.period.count()):
             if abs(self.period.itemData(k) - 0.004) < 1e-9:
                 self.period.setCurrentIndex(k)
-        self.rec_duty.setValue(p['duty'] * 100); self.rec_slew.setValue(10000); self.no_limit.setChecked(False); self.rec_seconds.setValue(p['seconds'])
+        self.rec_duty.setValue(p['duty'] * 100); self.rec_slew.setValue(10000)
+        self.no_limit.setChecked(p['seconds'] <= 0)
+        if p['seconds'] > 0: self.rec_seconds.setValue(p['seconds'])
 
     def controller_changed(self, *_):
         self.how.setText(CONTROLLERS[self.controller.currentIndex()]['how'])
@@ -541,7 +544,7 @@ class OnboardPage:
                 # Profile changes must happen before recording starts (the MCU refuses them while recording).
                 if preset['key'] != 'none':
                     c = copy.deepcopy(d.config); c.update(maxDuty=preset['duty'], slewPerSecond=100., maxDuration=preset['seconds'])
-                    d.apply(c); notes.append(f'preset "{preset["key"]}": maxDuty {preset["duty"] * 100:g} %, slew 100 /s, run length {preset["seconds"]:g} s')
+                    d.apply(c); notes.append(f'preset "{preset["key"]}": maxDuty {preset["duty"] * 100:g} %, slew 100 /s, ' + (f'run length {preset["seconds"]:g} s' if preset['seconds'] > 0 else 'no run-length limit'))
                 if record and d.config.get('streamHz') != STREAM_HZ:
                     c = copy.deepcopy(d.config); c['streamHz'] = STREAM_HZ; d.apply(c); notes.append(f'stream {STREAM_HZ} Hz')
                 params = d.onboard_params()

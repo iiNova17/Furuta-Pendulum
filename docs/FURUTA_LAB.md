@@ -646,6 +646,6 @@ A "Preset" dropdown above the controller list sets everything for a run when Sta
 |---|---|---|---|---|
 | Fastest | RL swing-up + PID, 4 ms | 90 % | 2.0 A | caught 0.37-0.40 s (median 0.38 s), about 1.9 A; needs firmware 1.18 |
 | Fastest at small PWM | RL swing-up + PID, 4 ms | 50 % | off | caught 0.72 s, about 1.6 A |
-| Regular | energy-law swing-up + PID, 4 ms | 50 % | off | slow and unreliable on the rig (4.2 s once, no catch in 6 s in 5 of 5 runs) |
+| Regular | energy-law swing-up + PID, 4 ms | 50 % | off | caught after 2.7 s in the app; slower and less reliable than the RL presets |
 
-Each preset also sets slew 100 /s and the run length (10 s; 20 s for Regular); the values go to the device RAM only, a restart restores the saved profile. The run's manifest records the preset key (`metadata.preset`). Tests: `test_onboard_presets`, `test_onboard_preset_start_applies_everything`.
+Each preset also sets slew 100 /s and **no run-length limit** (a run ends on STOP, a trip or a fault; earlier versions used 10 s / 20 s and the run stopped by itself while still balancing); the values go to the device RAM only, a restart restores the saved profile. The run's manifest records the preset key (`metadata.preset`). Tests: `test_onboard_presets`, `test_onboard_preset_start_applies_everything`.
