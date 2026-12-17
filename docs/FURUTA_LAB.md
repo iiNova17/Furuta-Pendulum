@@ -627,3 +627,25 @@ the files are in `desktop/scripts/`.
 | "Set FURUTA_MATLAB to matlab.exe" | MATLAB is only needed for the speed-model fit; set the variable or ignore |
 | "Wait for the current task or cancel it" | one background task at a time; wait or press "Cancel" |
 | Something crashed silently | read `data/logs/lab-*.log` |
+
+## Changes of 2026-12-12 (firmware 1.16 - 1.18)
+
+| Firmware | What | Where in the app |
+|---|---|---|
+| 1.16 | HIL mode: `START_HOST` plus a `HostDuty` packet (float32, no reply) let MATLAB/Simulink on the laptop supply the duty; no duty for `timeoutMs` (default 50) faults `HOST_TIMEOUT` and the motor goes off. Bridge: `desktop/furuta_lab/hil_bridge.py` (UDP 47001 state / 47002 duty), MATLAB side `matlab/hil/`. | no button yet; `Device.run_host()`, `Device.send_duty()` |
+| 1.17 | A clipped current reading (>3100 mV, about +3.2 A on this board) faults only after 30 ms of continuous saturation (`ADC_CLIPPED_TOO_LONG`); a sensor-independent model-current trip (5 A for 10 ms from applied duty and arm speed) faults `MODEL_OVERCURRENT`. | fault names in the status line |
+| 1.18 | Model-current limiter `iLimit` [A] on the onboard duty (0 = off, runtime, not saved): duty clipped to `[(-iLimit Rm + Kb w) / Vs, (iLimit Rm + Kb w) / Vs]`. | knob table (onboard controller page), `rl/rig_run.py --i-limit` |
+
+Also changed: SafeStop `safeTh0` 100 deg -> 122 deg (design default, `ctrl_hybrid_design.m`), travel limit 510 -> 540 counts (129.9 deg, saved in the profile on the rig). The controller list has the RL swing-up with PID, LQR and pole-placement balance; the "how" texts hold the rig numbers of 12 Dec 2026. Rig results: the runs in `data/runs` (12 Dec 2026); the RL swing-up itself is described in `rl/README.md`.
+
+### Preset dropdown (onboard controller page, section 2)
+
+A "Preset" dropdown above the controller list sets everything for a run when Start is pressed (it overrides the controller, period, profile limits and the onboard `iLimit` knob; choose "none" to use the settings below):
+
+| preset | controller | maxDuty | iLimit | rig result (12 Dec 2026) |
+|---|---|---|---|---|
+| Fastest | RL swing-up + PID, 4 ms | 90 % | 2.0 A | caught 0.37-0.40 s (median 0.38 s), about 1.9 A; needs firmware 1.18 |
+| Fastest at small PWM | RL swing-up + PID, 4 ms | 50 % | off | caught 0.72 s, about 1.6 A |
+| Regular | energy-law swing-up + PID, 4 ms | 50 % | off | caught after 2.7 s in the app; slower and less reliable than the RL presets |
+
+Each preset also sets slew 100 /s and **no run-length limit** (a run ends on STOP, a trip or a fault; earlier versions used 10 s / 20 s and the run stopped by itself while still balancing); the values go to the device RAM only, a restart restores the saved profile. The run's manifest records the preset key (`metadata.preset`). Tests: `test_onboard_presets`, `test_onboard_preset_start_applies_everything`.

@@ -1,0 +1,54 @@
+{
+  "teacher": "cand_refit/residual_refit.zip",
+  "hidden": 32,
+  "env": {
+    "residual": 0.4,
+    "near_top": 0.3,
+    "vs_range": [
+      0.95,
+      1.05
+    ],
+    "lag_range_s": [
+      0.01,
+      0.014
+    ],
+    "plant_fit": {
+      "Vs": 0.9315065232253182,
+      "Beq": 2.9960615368615793,
+      "tc": 0.6302172833265869,
+      "ts": 1.4250471597831276,
+      "Ja": 1.497754466869651,
+      "b1": 1.5433619519749353
+    }
+  },
+  "results": {
+    "teacher randomised": {
+      "caught": 100,
+      "n": 100,
+      "t_catch": 0.728,
+      "arm_median": 58.395039444290965,
+      "arm_worst": 65.89462952786735
+    },
+    "teacher nominal": {
+      "caught": 20,
+      "n": 20,
+      "t_catch": 0.718,
+      "arm_median": 57.03705324683447,
+      "arm_worst": 61.19316379755981
+    },
+    "student 32 randomised": {
+      "caught": 100,
+      "n": 100,
+      "t_catch": 0.728,
+      "arm_median": 57.70028911564455,
+      "arm_worst": 66.12648258731537
+    },
+    "student 32 nominal": {
+      "caught": 20,
+      "n": 20,
+      "t_catch": 0.722,
+      "arm_median": 56.70980270921605,
+      "arm_worst": 58.816957447372985
+    }
+  }
+}

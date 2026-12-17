@@ -1,0 +1,38 @@
+{
+  "teacher": "candidates/residual_125k.zip",
+  "hidden": 64,
+  "env": {
+    "residual": 0.15,
+    "near_top": 0.3
+  },
+  "results": {
+    "teacher randomised": {
+      "caught": 100,
+      "n": 100,
+      "t_catch": 0.964,
+      "arm_median": 40.021983031662266,
+      "arm_worst": 45.227133031431876
+    },
+    "teacher nominal": {
+      "caught": 20,
+      "n": 20,
+      "t_catch": 0.974,
+      "arm_median": 39.570127241722474,
+      "arm_worst": 40.64114967337664
+    },
+    "student 64 randomised": {
+      "caught": 100,
+      "n": 100,
+      "t_catch": 0.964,
+      "arm_median": 40.19942914600017,
+      "arm_worst": 45.39648116439774
+    },
+    "student 64 nominal": {
+      "caught": 20,
+      "n": 20,
+      "t_catch": 0.97,
+      "arm_median": 39.91795768643977,
+      "arm_worst": 40.820310765695936
+    }
+  }
+}

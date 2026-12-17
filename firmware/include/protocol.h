@@ -6,7 +6,7 @@
 
 namespace fw {
 constexpr size_t MAX_PACKET=2048, HEADER=18;
-enum Message : uint8_t { Command=1, Ack=2, Event=3, Samples=4, Burst=5 };
+enum Message : uint8_t { Command=1, Ack=2, Event=3, Samples=4, Burst=5, HostDuty=6 };   // HostDuty (1.16): host -> device, payload float32 duty, no reply
 inline uint32_t crc32(const uint8_t* p,size_t n) {
   uint32_t c=0xffffffff;
   while(n--) { c^=*p++; for(int b=0;b<8;b++) c=(c>>1)^((c&1)?0xedb88320:0); }

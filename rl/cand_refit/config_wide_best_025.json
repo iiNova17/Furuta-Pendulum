@@ -1,0 +1,101 @@
+{
+  "steps": 600000,
+  "envs": 4,
+  "gamma": 0.995,
+  "seed": 7,
+  "eval_every": 25000,
+  "eval_n": 30,
+  "residual": 0.0,
+  "near_top": 0.3,
+  "critic_warmup": 50000,
+  "init": "cand_refit/pure_wide.zip",
+  "reward": {
+    "up": 0.5,
+    "energy": 0.5,
+    "energy_over": 10.0,
+    "w1_top": 0.1,
+    "arm": 0.01,
+    "arm_wall": 5.0,
+    "u": 0.01,
+    "du": 0.05,
+    "current": 0.05,
+    "arm_out": 100.0,
+    "bad_catch": 10.0,
+    "success": 600
+  },
+  "select": "fast",
+  "arm_cap": 140.0,
+  "arm_start": 2.35,
+  "arm_soft": 120.0,
+  "arm_limit": 135.0,
+  "vs_range": [
+    0.95,
+    1.05
+  ],
+  "lag_range": [
+    0.01,
+    0.014
+  ],
+  "plant_fit": "gap_refit.json",
+  "u_max": 0.9,
+  "i_soft": 3.0,
+  "clues": true,
+  "nominal": false,
+  "env": {
+    "randomize": true,
+    "start": "mixed",
+    "reward": {
+      "up": 0.5,
+      "energy": 0.5,
+      "energy_over": 10.0,
+      "w1_top": 0.1,
+      "arm": 0.01,
+      "arm_wall": 5.0,
+      "u": 0.01,
+      "du": 0.05,
+      "current": 0.05,
+      "arm_out": 100.0,
+      "bad_catch": 10.0,
+      "success": 600
+    },
+    "residual": 0.0,
+    "near_top": 0.3,
+    "arm_start": 2.35,
+    "clues": true,
+    "arm_soft": 2.0943951023931953,
+    "arm_limit": 2.356194490192345,
+    "vs_range": [
+      0.95,
+      1.05
+    ],
+    "lag_range_s": [
+      0.01,
+      0.014
+    ],
+    "u_max": 0.9,
+    "i_soft": 3.0,
+    "plant_fit": {
+      "Vs": 0.9315065232253182,
+      "Beq": 2.9960615368615793,
+      "tc": 0.6302172833265869,
+      "ts": 1.4250471597831276,
+      "Ja": 1.497754466869651,
+      "b1": 1.5433619519749353
+    }
+  },
+  "randomize": {
+    "Rm": 0.1,
+    "Kb": 0.05,
+    "Ja": 0.15,
+    "Jp": 0.1,
+    "h": 0.1,
+    "G": 0.05,
+    "Beq": 0.25,
+    "b1": 0.3,
+    "tcp": 0.25,
+    "tcn": 0.25,
+    "tp": 0.5,
+    "tsp": 0.3,
+    "tsn": 0.3
+  }
+}

@@ -1,0 +1,56 @@
+{
+  "teacher": "cand_u09s/residual_u09s.zip",
+  "hidden": 32,
+  "env": {
+    "residual": 0.9,
+    "near_top": 0.3,
+    "vs_range": [
+      0.95,
+      1.05
+    ],
+    "lag_range_s": [
+      0.01,
+      0.014
+    ],
+    "u_max": 0.9,
+    "i_soft": 2.2,
+    "plant_fit": {
+      "Vs": 0.9315065232253182,
+      "Beq": 2.9960615368615793,
+      "tc": 0.6302172833265869,
+      "ts": 1.4250471597831276,
+      "Ja": 1.497754466869651,
+      "b1": 1.5433619519749353
+    }
+  },
+  "results": {
+    "teacher randomised": {
+      "caught": 100,
+      "n": 100,
+      "t_catch": 0.38,
+      "arm_median": 57.99590605095065,
+      "arm_worst": 62.67190838113371
+    },
+    "teacher nominal": {
+      "caught": 20,
+      "n": 20,
+      "t_catch": 0.374,
+      "arm_median": 56.9045302434346,
+      "arm_worst": 60.439948167735615
+    },
+    "student 32 randomised": {
+      "caught": 100,
+      "n": 100,
+      "t_catch": 0.38,
+      "arm_median": 57.92972158426089,
+      "arm_worst": 62.83282603085997
+    },
+    "student 32 nominal": {
+      "caught": 20,
+      "n": 20,
+      "t_catch": 0.378,
+      "arm_median": 57.42904394719251,
+      "arm_worst": 60.56611293992565
+    }
+  }
+}

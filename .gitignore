@@ -54,3 +54,21 @@ data/estimation/last.txt
 
 # Local tool settings
 .claude/
+
+# RL environment (rl/README.md) and training runs
+.venv-rl/
+rl/runs/
+rl/*_log.txt
+
+# RL: virtual environments and training output (checkpoints and TensorBoard logs are large; keep config + evaluations)
+.venv-rl/
+.venv-rl-gpu/
+rl/runs/*/*
+!rl/runs/*/config.json
+!rl/runs/*/evaluations.csv
+rl/*.pkl
+
+matlab/hil/fake_out.txt
+matlab/hil/last_hil*.csv
+report/*.lof
+report/*.lot

@@ -34,6 +34,7 @@ Filter currentFilter;
 uint64_t bootId,activeSession=0;
 uint64_t challenge=0,lastHelloSession=0;
 uint32_t lastHelloId=0,lastOpenId=0,highestCommandId=0;
+double onboardRaw=0,cpsF=0;   // 1.18: the onboard controller's own request and the filtered arm speed (current limiter)
 uint32_t configId=1,packetSequence=0,dropped=0,streamHz=250,adcOverruns=0,controlOverruns=0;
 // ADC oversampling (firmware 1.2): adcOversample back-to-back conversions are
 // averaged per ADC tick. The count is chosen from the measured per-read time
@@ -131,7 +132,8 @@ std::vector<NamedValue> onboardFields(OnboardParams&p) {
     {"uMax",&p.uMax},{"tsp",&p.tsp},{"tsn",&p.tsn},{"stickGain",&p.stickGain},{"wStick",&p.wStick},{"aStick",&p.aStick},{"fricStick",&p.fricStick},
     {"estKind",&p.estKind},{"estLag",&p.estLag},{"estFab",&p.estFab},{"estFtrk",&p.estFtrk},{"estSub",&p.estSub},   // 1.12 observer
     {"stab",&p.stab},{"Kp1",&p.Kp1},{"Kd1",&p.Kd1},{"Kp0",&p.Kp0},{"Ki0",&p.Ki0},{"Kd0",&p.Kd0},   // 1.13 stabilizer choice, PID
-    {"Kpp0",&p.Kpp[0]},{"Kpp1",&p.Kpp[1]},{"Kpp2",&p.Kpp[2]},{"Kpp3",&p.Kpp[3]}};   // 1.14 pole placement
+    {"Kpp0",&p.Kpp[0]},{"Kpp1",&p.Kpp[1]},{"Kpp2",&p.Kpp[2]},{"Kpp3",&p.Kpp[3]},   // 1.14 pole placement
+    {"swKind",&p.swKind},{"iLimit",&p.iLimit}};   // 1.15 swing-up law: 0 energy law, 1 + RL residual
 }
 void onboardJson(JsonObject o,OnboardParams p) {
   for(auto&f:onboardFields(p))o[f.name]=*f.value;
@@ -275,11 +277,18 @@ void controlTask(void*) {
         else{
           const double th0=armAngle(count,control.center,control.cfg.armSign,control.cfg.countsPerRev);
           const double th1=pendAngle(sample.pend,control.cfg.pendDownRaw,control.cfg.pendSign);
-          control.external=onboard.step(th0,th1);
+          onboardRaw=onboard.step(th0,th1);
           if(onboard.mode==OnboardController::SafeStop){control.stop();notice("ONBOARD_SAFE_STOP");}
           else if(!onboard.p.swingUp&&onboard.mode==OnboardController::SwingUp){control.stop();notice("ONBOARD_PENDULUM_LOST");}
         }
       }
+      {double raw=onboardRaw;                                    // 1.18: model-current limiter, every tick (the request is held between periods)
+       cpsF+=.15*(cps-cpsF);
+       if(onboard.p.iLimit>0&&std::isfinite(control.cfg.countsPerRev)&&control.cfg.countsPerRev>0){
+         const double w0=control.cfg.armSign*cpsF*2*3.14159265358979323846/control.cfg.countsPerRev,Vs=design::pl_Vs;
+         const double lo=(-onboard.p.iLimit*design::pl_Rm+design::pl_Kb*w0)/Vs,hi=(onboard.p.iLimit*design::pl_Rm+design::pl_Kb*w0)/Vs;
+         raw=std::min(std::max(raw,lo),hi);onboard.duty=raw;}
+       control.external=raw;}
     }
     // 1.5: no trip on a single clipped conversion (switching-noise spikes tripped real runs at 0.74 A).
     // The averaged-reading check in Controller::tick (ADC_INVALID_OR_CLIPPED) remains.
@@ -342,6 +351,16 @@ void configureAs5600() {
 void timerNotify(void*arg){xTaskNotifyGive(*(TaskHandle_t*)arg);}
 void adcTimerNotify(void*arg){adcFiredAt=esp_timer_get_time();xTaskNotifyGive(*(TaskHandle_t*)arg);}
 
+// 1.16: duty from the laptop (HIL). float32 payload, no reply. Ignored unless a Host run is going on this session.
+void hostDuty(const Packet&p) {
+  if(p.payload.size()!=4)return;
+  const float d=get<float>(p.payload.data());
+  xSemaphoreTake(lock,portMAX_DELAY);
+  if(control.state==State::Running&&control.source==Controller::Source::Host&&p.session==activeSession){
+    control.external=std::isfinite(d)?std::max(-1.f,std::min(1.f,d)):0.;control.hostStamp=esp_timer_get_time();
+  }
+  xSemaphoreGive(lock);
+}
 void dispatch(const Packet&p) {
   DynamicJsonDocument in(16384),out(8192);
   auto error=deserializeJson(in,p.payload.data(),p.payload.size(),DeserializationOption::NestingLimit(8));
@@ -369,7 +388,7 @@ void dispatch(const Packet&p) {
   else if(op=="HELLO"){
     if(id!=lastHelloId||p.session!=lastHelloSession){challenge=((uint64_t)esp_random()<<32)|esp_random();lastHelloId=id;lastHelloSession=p.session;}
     response["challenge"]=std::to_string(challenge);
-    response["firmware"]="FurutaWorkbench/1.14";response["onboardStabilizers"]="pid,pp,lqr";response["onboardObserver"]=true;response["streamBatching"]="immediate";response["currentChecksOption"]=true;response["burstCancel"]=true;response["runLengthUnlimited"]=true;response["onboardControl"]=true;response["protocol"]=1;response["coreRecordBytes"]=88;
+    response["firmware"]="FurutaWorkbench/1.18";response["onboardStabilizers"]="pid,pp,lqr";response["onboardSwingUps"]="energy,rl";response["onboardObserver"]=true;response["streamBatching"]="immediate";response["currentChecksOption"]=true;response["burstCancel"]=true;response["runLengthUnlimited"]=true;response["onboardControl"]=true;response["hostControl"]=true;response["protocol"]=1;response["coreRecordBytes"]=88;
     {JsonArray a=response.createNestedArray("onboardPeriods");for(int i=0;i<rates::count;i++)a.add(rates::Ts[i]);}
     response["pendHz"]=1000/kPendPeriodMs;response["as5600Conf"]=as5600Conf;response["as5600SlowFilter"]=kAs5600SlowFilter;
     response["adcChunkMax"]=64;response["coreChunkMax"]=16;
@@ -403,6 +422,7 @@ void dispatch(const Packet&p) {
     OnboardParams p=onboardParams;
     if(in.containsKey("swingUp")){if(!in["swingUp"].is<bool>())why="swingUp must be true/false";else p.swingUp=in["swingUp"].as<bool>();}
     if(in.containsKey("stab")){if(!in["stab"].is<double>())why="stab must be 1 (PID), 2 (pole placement) or 3 (LQR)";else p.stab=in["stab"].as<double>();}   // 1.13, 2 since 1.14
+    if(in.containsKey("swKind")){if(!in["swKind"].is<double>())why="swKind must be 0 (energy law) or 1 (energy law + RL residual)";else p.swKind=in["swKind"].as<double>();}   // 1.15
     const Config&c=control.cfg;
     if(!why.empty()){}
     else if(control.state!=State::Armed)why="ARM required";
@@ -412,12 +432,24 @@ void dispatch(const Packet&p) {
     else if(c.armSign!=design::modelArmSign||c.pendSign!=design::modelPendSign)
       why="Profile armSign/pendSign differ from the identified model's ("+std::to_string(design::modelArmSign)+", "+std::to_string(design::modelPendSign)+")";
     else if(p.valid(why)){
-      onboard.p=p;onboard.reset();onboardTick=0;onboardEvery=(unsigned)std::lround(p.Ts*1000);
+      onboard.p=p;onboard.reset();onboardTick=0;onboardRaw=0;cpsF=0;onboardEvery=(unsigned)std::lround(p.Ts*1000);
       if(control.startExternal(esp_timer_get_time(),Controller::Source::Onboard,why)){
         const char* law=p.stab==1?"PID":p.stab==2?"pole placement":"LQR";
-        response["mode"]=std::string(p.swingUp?"swing-up + ":"")+law+(p.swingUp?"":" only");response["stab"]=p.stab;response["seconds"]=c.maxDuration;response["Ts"]=p.Ts;
+        response["mode"]=std::string(p.swingUp?(p.swKind==1?"RL swing-up + ":"swing-up + "):"")+law+(p.swingUp?"":" only");response["stab"]=p.stab;response["swKind"]=p.swKind;response["seconds"]=c.maxDuration;response["Ts"]=p.Ts;
         if(c.slewPerSecond<50)response["warning"]="slewPerSecond is below 50/s; the controller was designed with 100/s";
       }
+    }
+  }else if(op=="START_HOST"){
+    // 1.16 HIL mode: MATLAB/Simulink on the laptop computes the duty. Same gates as START_ONBOARD; the duty arrives as
+    // HostDuty packets (no reply). No duty for hostTimeoutMs -> fault HOST_TIMEOUT, motor off. Every other trip stays.
+    const Config&c=control.cfg;
+    if(control.state!=State::Armed)why="ARM required";
+    else if(!std::isfinite(c.countsPerRev)||c.countsPerRev<=0)why="Encoder scale (countsPerRev) required";
+    else if(c.pendDownRaw<0)why="Pendulum-down reference required";
+    else if(!(esp_timer_get_time()-sample.pendTime<20000&&(sample.status&0x20)))why="Pendulum reading invalid";
+    else{
+      if(in.containsKey("timeoutMs")){if(!in["timeoutMs"].is<double>()||in["timeoutMs"].as<double>()<20||in["timeoutMs"].as<double>()>200)why="timeoutMs must be 20..200";else control.hostTimeoutMs=(uint32_t)in["timeoutMs"].as<double>();}
+      if(why.empty()&&control.startExternal(esp_timer_get_time(),Controller::Source::Host,why)){response["mode"]="host";response["timeoutMs"]=control.hostTimeoutMs;response["seconds"]=c.maxDuration;}
     }
   }else if(op=="BURST_CANCEL"){
     // 1.10: drop a pending capture (armed for a run that never started) or stop a running one. Allowed at any
@@ -564,7 +596,7 @@ void loop() {
   static uint8_t rx[MAX_PACKET+16];static size_t used=0;static bool discard=false;
   for(int n=0;n<4096&&Serial.available();n++){
     uint8_t b=Serial.read();
-    if(!b){if(!discard&&used){Packet p;if(decode(rx,used,p)&&p.type==Command)dispatch(p);}used=0;discard=false;}
+    if(!b){if(!discard&&used){Packet p;if(decode(rx,used,p)){if(p.type==Command)dispatch(p);else if(p.type==HostDuty)hostDuty(p);}}used=0;discard=false;}
     else if(!discard){if(used<sizeof(rx))rx[used++]=b;else{used=0;discard=true;}}
   }
   Notice e;
