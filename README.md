@@ -39,7 +39,8 @@ T = compare_controllers(c, {'push'}, 'Params', {struct('stab', 1), struct('stab'
 - `controllers/hybrid/stab_pid.slx`: PD on theta1 plus PID on the arm (`u = Kp1 theta1 + Kd1 w1 + Kp0 (theta0 - r) +
   Ki0 sum(theta0 - r) Ts + Kd0 w0`), arm integrator reset one period after each catch. Gains tuned by `pid_tune.m`.
 - `controllers/hybrid/stab_pole_placement.slx`: `u = -K (xh - [r 0 0 0])`, `K = place(Ad, Bd, exp(poles Ts))`. Poles
-  from 0.5 % overshoot and 0.22 s settling plus -33.5 and -18.2 rad/s, chosen by `pp_tune.m` from eight cases.
+  from 0.5 % overshoot and 0.22 s settling plus -33.5 and -5 rad/s (`pp_tune.m` reproduces the design cases; -18.2
+  instead of -5 passed the harness but saturated on the rig).
 - `controllers/hybrid/stab_lqr.slx`: `K = dlqr(Ad, Bd, Q, R)`, Bryson weights.
 - Inputs `xh` (observer state, theta1 = 0 upright), `r`, `active`; output `u`.
 - `controllers/hybrid/ctrl_hybrid_design.m`: gains in `D.pid`, poles in `D.pp.poles`, the active stabilizer in `D.stab`.
