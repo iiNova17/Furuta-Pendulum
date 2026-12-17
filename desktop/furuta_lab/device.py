@@ -1,4 +1,5 @@
 """UART and MCU lease run independently of Qt and MATLAB computations."""
+import struct
 import collections
 import copy
 import json
@@ -21,6 +22,7 @@ class Device:
         self.last_rx=0.;self.max_io_gap=0.;self.record=None;self.record_count=0
         self.progress='';self.meta={};self.boot=None;self.thread=None
         self.last_event=None;self.event_count=0
+        self.row_hook=None     # HIL bridge: called with every new block of core rows (outside the lock)
         # (perf_counter at arrival, device_us of the newest record) per stream packet: the digital twin uses it to
         # estimate how old the pose on screen is (the clocks differ, so only the added delay is measurable)
         self.rx_log=collections.deque(maxlen=4000)
@@ -97,6 +99,8 @@ class Device:
                             # including changes made by another client. Re-read it.
                             if meta['config']!=self.meta.get('config') and self.meta:self._send('GET_CONFIG')
                             self.meta=meta
+                            hook=self.row_hook
+                            if hook and len(rows):hook(rows)
                             with self.lock:
                                 self.blocks.append(rows);self.rows+=len(rows)
                                 while self.rows>self.max_rows and self.blocks:self.rows-=len(self.blocks.popleft())
@@ -217,6 +221,24 @@ class Device:
         check();self.rpc('ARM');check();r=self.rpc('START_ONBOARD',**start)
         self.log(f"Onboard controller started: {r.get('mode')}, up to {r.get('seconds')} s"+(f" ({r['warning']})" if r.get('warning') else ''))
         return r
+
+    def run_host(self,timeout_ms=50):
+        """HIL mode (firmware 1.16): the laptop (MATLAB/Simulink through hil_bridge) supplies the duty with send_duty().
+        No duty for timeout_ms -> the firmware faults HOST_TIMEOUT and switches the motor off."""
+        if self.inhibit:raise RuntimeError('Powered motion is not enabled in the interface')
+        if not self.identity.get('hostControl'):raise RuntimeError('Firmware without HIL mode (flash 1.16)')
+        generation=self.generation
+        self.rpc('ARM')
+        if self.inhibit or generation!=self.generation:raise RuntimeError('Run canceled by STOP')
+        r=self.rpc('START_HOST',timeoutMs=timeout_ms);self.log(f"Host controller started, timeout {r.get('timeoutMs')} ms")
+        return r
+
+    def send_duty(self,duty):
+        """One HostDuty packet (float32, no reply). The firmware ignores it outside a host run."""
+        with self.write_lock:
+            if not self.connected:raise RuntimeError('Device disconnected')
+            self.sequence+=1
+            self.port.write(wire.encode(6,self.session,self.sequence,struct.pack('<f',float(duty))))
 
     def capture(self,seconds,progress=None,cancel=None,adc_rate=None):
         original=copy.deepcopy(self.config);changed=False

@@ -199,6 +199,43 @@ class LabTests(unittest.TestCase):
         with self.assertRaises(RuntimeError) as e:p.start()
         self.assertIn('1.13',str(e.exception))
         d.ready=d.connected=False;w.close()
+    def test_onboard_pole_placement_choices(self):
+        """Firmware 1.14: the pole-placement entries send stab 2 and are refused on a firmware without it (1.13)."""
+        from PySide6.QtWidgets import QApplication
+        from furuta_lab.app import LabApp
+        from furuta_lab import onboard_page as O
+        keys={c['key']:c for c in O.CONTROLLERS}
+        self.assertEqual(keys['swingup_pp']['start'],{'swingUp':True,'stab':2});self.assertEqual(keys['pp']['start'],{'swingUp':False,'stab':2})
+        self.assertEqual(O.CONTROLLERS[0]['key'],'swingup_pid')          # the rig-tested PID stays the default
+        for k in ('Kpp0','Kpp1','Kpp2','Kpp3'):self.assertIn(k,O.KNOBS)
+        app=QApplication.instance() or QApplication([]);w=LabApp();p=w.onboard;d=w.device
+        d.connected=d.ready=True;d.identity={'onboardControl':True,'firmware':'FurutaWorkbench/1.13','onboardStabilizers':'pid,lqr'}
+        p.controller.setCurrentIndex([c['key'] for c in O.CONTROLLERS].index('swingup_pp'))
+        with self.assertRaises(RuntimeError) as e:p.start()
+        self.assertIn('1.14',str(e.exception))
+        d.ready=d.connected=False;w.close()
+    def test_onboard_presets(self):
+        """Firmware 1.18: the preset dropdown (fastest / fastest at small PWM / regular) refers to real controllers, sets the combos and is refused
+        by a firmware without the current limiter when the preset needs it."""
+        from PySide6.QtWidgets import QApplication
+        from furuta_lab.app import LabApp
+        from furuta_lab import onboard_page as O
+        keys=[c['key'] for c in O.CONTROLLERS];pk=[x['key'] for x in O.PRESETS]
+        self.assertEqual(pk,['none','fastest','small_pwm','regular'])
+        for x in O.PRESETS[1:]:
+            self.assertIn(x['controller'],keys);self.assertTrue(0<x['duty']<=1);self.assertGreaterEqual(x['iLimit'],0)
+        self.assertEqual(O.PRESETS[1]['iLimit'],2.0);self.assertEqual(O.PRESETS[1]['duty'],.9);self.assertEqual(O.PRESETS[2]['iLimit'],0.)
+        app=QApplication.instance() or QApplication([]);w=LabApp();p=w.onboard;d=w.device
+        p.preset.setCurrentIndex(pk.index('fastest'))
+        self.assertEqual(keys[p.controller.currentIndex()],'rl_swingup_pid');self.assertAlmostEqual(p.period.currentData(),.004)
+        self.assertAlmostEqual(p.rec_duty.value(),90)
+        p.preset.setCurrentIndex(pk.index('regular'));self.assertEqual(keys[p.controller.currentIndex()],'swingup_pid');self.assertAlmostEqual(p.rec_duty.value(),50)
+        p.preset.setCurrentIndex(pk.index('fastest'))
+        d.connected=d.ready=True;d.identity={'onboardControl':True,'firmware':'FurutaWorkbench/1.17','onboardStabilizers':'pid,pp,lqr','onboardSwingUps':'energy,rl'}
+        p.params={'Ts':.004}                                  # a firmware 1.17 knob set: no iLimit
+        with self.assertRaises(RuntimeError) as e:p.start()
+        self.assertIn('1.18',str(e.exception))
+        d.ready=d.connected=False;w.close()
     def test_onboard_start_flow_and_burst_download(self):
         """Start = stream 250 Hz, period, capture armed, then record, ARM, START_ONBOARD; afterwards the capture is saved."""
         import tempfile,time as _t
@@ -236,6 +273,37 @@ class LabTests(unittest.TestCase):
         while w.busy and _t.monotonic()<end:app.processEvents();_t.sleep(.01)
         self.assertTrue((tmp/'runs'/'run1'/'burst'/'capture.npz').exists())
         d.ready=d.connected=False;d.port=None;w.close()
+    def test_onboard_preset_start_applies_everything(self):
+        """Preset 'fastest' + Start: maxDuty 0.9, slew 100/s, no run-length limit, iLimit 2.0 A, RL swing-up + PID at 4 ms, recorded in the metadata."""
+        import tempfile,time as _t
+        from PySide6.QtWidgets import QApplication
+        from furuta_lab.app import LabApp
+        app=QApplication.instance() or QApplication([]);w=LabApp();p=w.onboard;d=w.device;ops=[];started=[]
+        tmp=Path(tempfile.mkdtemp());w.new_path=lambda kind:tmp/kind/'run1'
+        knobs={'K0':-.18,'Ts':.004,'modelArmSign':1,'modelPendSign':-1,'swingUp':True,'iLimit':0.0}
+        def rpc(op,**a):
+            ops.append(op)
+            if op=='SET_CONFIG':return {'ok':True,'config':a['config']}
+            if op=='ONBOARD_GET':return {'ok':True,'params':dict(knobs)}
+            if op=='ONBOARD_CONFIG':knobs.update(a['params']);return {'ok':True,'params':dict(knobs)}
+            if op=='START_ONBOARD':started.append(a);return {'ok':True,'mode':'RL swing-up + PID','seconds':10,'Ts':knobs['Ts']}
+            if op=='BURST_INFO':return {'ok':True,'active':False,'pending':False,'adcCount':0,'coreCount':0,'adcHz':2000}
+            return {'ok':True}
+        d.rpc=rpc;d.connected=d.ready=True;d.port=type('P',(),{'write':lambda s,b:None,'close':lambda s:None})()
+        d.identity={'onboardControl':True,'onboardPeriods':[.004],'pendHz':1000,'firmware':'FurutaWorkbench/1.18','onboardStabilizers':'pid,pp,lqr','onboardSwingUps':'energy,rl'}
+        d.status={'state':'DISARMED','centered':True,'centerCount':0}
+        d.config={'countsPerRev':1496,'armSign':1,'pendSign':-1,'pendDownRaw':3008,'maxDuty':.5,'travelCounts':498,
+                  'slewPerSecond':50,'currentTripA':4,'maxDuration':0,'heartbeatMs':300,'streamHz':100,'adcHz':2000}
+        w.power.setChecked(True);p.read_params();end=_t.monotonic()+5
+        while w.busy and _t.monotonic()<end:app.processEvents();_t.sleep(.01)
+        p.preset.setCurrentIndex([x['key'] for x in __import__('furuta_lab.onboard_page',fromlist=['x']).PRESETS].index('fastest'))
+        p.start();end=_t.monotonic()+5
+        while w.busy and _t.monotonic()<end:app.processEvents();_t.sleep(.01)
+        self.assertEqual(started[0]['swingUp'],True);self.assertEqual(started[0]['stab'],1);self.assertEqual(started[0]['swKind'],1)
+        self.assertAlmostEqual(d.config['maxDuty'],.9);self.assertEqual(d.config['slewPerSecond'],100.);self.assertEqual(d.config['maxDuration'],0.)
+        self.assertEqual(knobs['iLimit'],2.0)
+        meta=json.loads((tmp/'runs'/'run1'/'manifest.json').read_text())['metadata'];self.assertEqual(meta['preset'],'fastest')
+        d.finish_record();p.active=False;d.ready=d.connected=False;d.port=None;w.close()
     def test_capture_busy_handling(self):
         """'Capture/calibration in progress': a stale pending capture is cancelled and the profile change retried;
         a running capture gives a clear message; a failed start cancels the capture it armed."""
@@ -360,6 +428,38 @@ class TwinTests(unittest.TestCase):
         q=p.view.nodes['armJoint'].property('rotation')                     # drawn reversed (DISPLAY_SIGN, seen at the rig)
         self.assertLess(q.z()*q.scalar(),0)
         p.on_onboard.setChecked(False);w.close()
+
+    def test_twin_extra_ghosts(self):
+        # Extra ghosts (orange re-sync 0.2 s, green observer, violet closed loop): all on, fed from a playback,
+        # drawn side by side with the rig and the cyan ghost, hidden again when ticked off.
+        from PySide6.QtWidgets import QApplication
+        from furuta_lab.app import LabApp
+        from furuta_lab import wire, twin_core as T
+        from furuta_lab.twin_page import EXTRAS
+        missing=[c for c,_,_ in EXTRAS.values() if getattr(T,c,None) is None]
+        if missing:self.skipTest(f'twin_core classes not there yet: {missing}')
+        app=QApplication.instance() or QApplication([]);w=LabApp();w.show();p=w.twin
+        w.nav.setCurrentIndex(5)
+        if p.view is None:w.close();self.skipTest(f'3D view unavailable: {p.error}')
+        for n in EXTRAS:self.assertIsNotNone(p.view.nodes[f'ghostArm_{n}'],n)
+        rows=np.zeros(400,dtype=wire.CORE);rows['device_us']=np.arange(400)*4000
+        rows['count']=1000+(20*np.sin(np.arange(400)/40)).astype(int);rows['pend_raw']=(2048+300*np.sin(np.arange(400)/25)).astype(int)
+        rows['validity']=3;rows['applied']=.1*np.sin(np.arange(400)/30);rows['ctrl']=2
+        cfg={'countsPerRev':1496,'pendDownRaw':2048,'armSign':1,'pendSign':1};st={'centered':True,'centerCount':1000}
+        for n in EXTRAS:p.extra_on[n].setChecked(True)
+        self.assertTrue(all(p.extras[n] is not None for n in EXTRAS))
+        p.closed_stab.setCurrentIndex(1);self.assertIsNotNone(p.extras['closed'])          # PID choice rebuilds it
+        w.run_data,w.run_manifest,w.run_path=rows,{'config':cfg,'status':st},Path('fake_run')
+        p.src_rec.setChecked(True)
+        p.play['t']=1.2;p.play['wall']=__import__('time').perf_counter();p.tick()
+        for n in EXTRAS:
+            self.assertIn(n,p.extra_pose,n);self.assertTrue(all(np.isfinite(p.extra_pose[n])),n)
+            self.assertTrue(bool(p.view.nodes[f'ghostArm_{n}'].property('visible')),n)
+            self.assertEqual(p.view.pose[n],p.extra_pose[n])
+        self.assertIsNotNone(p.view.pose.get('ghost'))                                     # the cyan ghost still runs
+        for n in EXTRAS:p.extra_on[n].setChecked(False)
+        for n in EXTRAS:self.assertFalse(bool(p.view.nodes[f'ghostArm_{n}'].property('visible')),n)
+        w.close()
 
 from test_estimation import *  # noqa: E402,F401,F403
 

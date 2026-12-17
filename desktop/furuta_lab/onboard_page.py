@@ -5,9 +5,10 @@ starts it, keeps the heartbeat going (Device._loop), shows the controller state 
 byte of every core record, edits the controller knobs (RAM only) and records the run.
 
 To add a controller (e.g. pole placement): add an entry to CONTROLLERS. `start` is merged into the
-START_ONBOARD command (firmware 1.13: stab 1 = PID, 3 = LQR selects the stabilizer, as ctrlP.stab in Simulink);
-`needs` names the stabilizer the firmware must list in HELLO onboardStabilizers. Its knobs are whatever
-ONBOARD_GET returns; add descriptions to KNOBS.
+START_ONBOARD command (stab 1 = PID since firmware 1.13, 2 = pole placement since 1.14, 3 = LQR selects the
+stabilizer, as ctrlP.stab in Simulink); `needs` names the stabilizer the firmware must list in HELLO
+onboardStabilizers and `since` the first firmware that has it. Its knobs are whatever ONBOARD_GET returns; add
+descriptions to KNOBS.
 """
 import copy
 import math
@@ -20,16 +21,44 @@ from . import wire
 from .backend import save_capture
 
 CONTROLLERS = [
-    {'key': 'swingup_pid', 'label': 'Swing-up + PID balance (recommended)', 'start': {'swingUp': True, 'stab': 1}, 'needs': 'pid',
+    {'key': 'swingup_pid', 'label': 'Swing-up + PID balance (recommended)', 'start': {'swingUp': True, 'stab': 1}, 'needs': 'pid', 'since': '1.13',
      'how': 'Start with the pendulum <b>hanging at rest</b> and the arm centered. The same energy swing-up, then the PID '
             '(PD on θ1 + PID on θ0, stab_pid.slx, tuned gains) catches and balances it. Simulation: caught after 1.8 s, as with '
             'the LQR; after a push the pendulum settles about twice as fast as with the LQR (ITAE 0.08 vs 0.16), current about '
             '1.4 A for a moment at the catch. On the rig (21 Nov) the best of the tested controllers: 1.2 deg pendulum rms, '
             'settled 0.26 s after the catch, arm centered, all four test pushes recovered. Needs firmware 1.13.'},
-    {'key': 'pid', 'label': 'PID balance only', 'start': {'swingUp': False, 'stab': 1}, 'needs': 'pid',
+    {'key': 'rl_swingup_pid', 'label': 'RL swing-up + PID balance', 'start': {'swingUp': True, 'stab': 1, 'swKind': 1},
+     'needs': 'pid', 'needs_swingup': 'rl', 'since': '1.15',
+     'how': 'Start with the pendulum <b>hanging at rest</b> and the arm centered. The energy law plus a learned correction '
+            '(rl/, 32x32 residual policy trained on the rig-refitted plant) swings it up, then the PID catches and balances it. '
+            'Rig (12 Dec, firmware 1.18, profile maxDuty 0.9, model-current limiter iLimit 2.0 A): caught after 0.37-0.40 s, '
+            'peak current about 1.9 A, arm up to about 60° while swinging; 12 of 13 runs held. Without the limiter (maxDuty 0.75) '
+            'the same policy catches in 0.40 s at about 3.1 A. The old gentler policy took 0.72 s at maxDuty 0.5. Set iLimit in the '
+            'knob table below (0 = off); keep a hand near STOP. 4 ms only. Needs firmware 1.15 (iLimit: 1.18).'},
+    {'key': 'rl_swingup_lqr', 'label': 'RL swing-up + LQR balance', 'start': {'swingUp': True, 'stab': 3, 'swKind': 1},
+     'needs': 'lqr', 'needs_swingup': 'rl', 'since': '1.15',
+     'how': 'As the RL swing-up above, with the LQR catching and balancing. Rig (12 Dec): 5 of 5 runs caught after 0.38-0.40 s '
+            'and held; pendulum 1.6° rms, arm worst 37° from centre, the least duty chatter of the three balance laws. '
+            'Few runs: see the comparison before relying on it. 4 ms only.'},
+    {'key': 'rl_swingup_pp', 'label': 'RL swing-up + pole-placement balance', 'start': {'swingUp': True, 'stab': 2, 'swKind': 1},
+     'needs': 'pp', 'needs_swingup': 'rl', 'since': '1.15',
+     'how': 'As the RL swing-up above, with pole placement catching and balancing. Rig (12 Dec): 9 of 10 runs held (one lost '
+            'after the catch); pendulum 2.4° rms, the arm stays within about 19° of centre (tightest of the three), more duty '
+            'chatter than the LQR. 4 ms only.'},
+    {'key': 'pid', 'label': 'PID balance only', 'start': {'swingUp': False, 'stab': 1}, 'needs': 'pid', 'since': '1.13',
      'how': 'Hold the pendulum lightly <b>near upright</b> (catch-region light green), press Start, then let go. The PID '
             'balances; if the pendulum leaves the catch region the run ends (ONBOARD_PENDULUM_LOST). The arm integral is reset '
             'one period after the catch, as in Simulink. Needs firmware 1.13.'},
+    {'key': 'swingup_pp', 'label': 'Swing-up + pole-placement balance', 'start': {'swingUp': True, 'stab': 2}, 'needs': 'pp', 'since': '1.14',
+     'how': 'Start with the pendulum <b>hanging at rest</b> and the arm centered. The same energy swing-up, then full-state '
+            'feedback with the closed-loop poles placed at −18.2 ± 10.8j (0.5 % overshoot, 0.22 s settling), −33.5 and −5 rad/s '
+            '(stab_pole_placement.slx, K = [−0.509 −2.758 −0.201 −0.221]) catches and balances it. Simulation: push ITAE 0.14 at '
+            '10 ms pendulum lag (LQR 0.16, PID 0.08), delay margin 27 ms. On the rig the catch after the slow energy swing-up can '
+            'saturate the motor; with the RL swing-up it held 9 of 10 runs (12 Dec). 4 ms period only. Needs firmware 1.14.'},
+    {'key': 'pp', 'label': 'Pole-placement balance only', 'start': {'swingUp': False, 'stab': 2}, 'needs': 'pp', 'since': '1.14',
+     'how': 'Hold the pendulum lightly <b>near upright</b> (catch-region light green), press Start, then let go. The '
+            'pole-placement controller balances; if the pendulum leaves the catch region the run ends (ONBOARD_PENDULUM_LOST). '
+            '4 ms period only. Needs firmware 1.14.'},
     {'key': 'swingup_lqr', 'label': 'Swing-up + LQR balance', 'start': {'swingUp': True, 'stab': 3},
      'how': 'Start with the pendulum <b>hanging at rest</b> and the arm centered. The energy law swings it up and '
             'the LQR catches it near the top (simulation: caught after about 1.5 s, arm within about ±50°, '
@@ -38,6 +67,25 @@ CONTROLLERS = [
      'how': 'Hold the pendulum lightly <b>near upright</b> (the catch-region light below must be green), press Start, '
             'then let go. If the pendulum leaves the catch region the run ends (ONBOARD_PENDULUM_LOST). '
             'Expected: it stays up and the arm drifts slowly by about ±20° (friction limit cycle with fricGain 0).'},
+]
+
+# One-click presets (rig numbers of 12 Dec 2026, firmware 1.18, the RL policy compiled into the firmware). Choosing one OVERRIDES the
+# controller, period, profile limits (maxDuty, slew, run length) and the onboard iLimit knob when Start is pressed.
+PRESETS = [
+    {'key': 'none', 'label': '- none: use the settings below -', 'how': ''},
+    {'key': 'fastest', 'label': 'Fastest: RL swing-up, 90 % duty + 2.0 A current limiter', 'controller': 'rl_swingup_pid',
+     'duty': 0.9, 'iLimit': 2.0, 'seconds': 0., 'needs_fw': '1.18',
+     'how': 'Rig: caught after 0.37-0.40 s (median 0.38 s), peak current about 1.9 A, arm up to about 60 deg; 12 of 13 runs held with PID. '
+            'Sets controller RL swing-up + PID, 4 ms, maxDuty 90 %, slew 100 /s, no run-length limit (STOP ends it), iLimit 2.0 A. Needs firmware 1.18.'},
+    {'key': 'small_pwm', 'label': 'Fastest at small PWM: RL swing-up, 50 % duty', 'controller': 'rl_swingup_pid',
+     'duty': 0.5, 'iLimit': 0.0, 'seconds': 0., 'needs_fw': '1.15',
+     'how': 'Rig: caught after 0.72 s, peak current about 1.6 A, 3 of 3 runs. Sets controller RL swing-up + PID, 4 ms, maxDuty 50 %, slew 100 /s, '
+            'no run-length limit (STOP ends it), iLimit off.'},
+    {'key': 'regular', 'label': 'Regular: energy-law swing-up + PID, 50 % duty', 'controller': 'swingup_pid',
+     'duty': 0.5, 'iLimit': 0.0, 'seconds': 0., 'needs_fw': '1.13',
+     'how': 'The original recommended swing-up, no learned correction. Rig, 12 Dec: caught after 2.7 s in the app; with the script and a 6 s limit it caught after 4.2 s once '
+            'and not at all in 5 of 5 runs, so expect 2.5 s or more and some misses. Sets controller swing-up + PID, 4 ms, maxDuty 50 %, slew 100 /s, '
+            'no run-length limit (STOP ends it), iLimit off.'},
 ]
 
 # knob -> (unit, meaning). Unknown knobs from a newer firmware are still listed and editable.
@@ -65,18 +113,23 @@ KNOBS = {
     'wFric': ('rad/s', 'smoothing of the arm friction sign'),
     'iMax': ('A', 'swing-up current limit'),
     'uMax': ('duty', 'swing-up duty limit'),
+    'iLimit': ('A', 'model-current limiter on the onboard duty (firmware 1.18; 0 = off): the duty is clipped so |(duty·Vs − Kb·ω)/Rm| stays below this; back-EMF aware, so much less current than a plain duty ceiling at the same speed (rig: 2.0 A gives the 0.38 s catch at about 1.9 A)'),
     'tsp': ('A', 'arm breakaway friction, positive (measured dead zone 13 %)'),
     'tsn': ('A', 'arm breakaway friction, negative (measured dead zone 14 %)'),
     'stickGain': ('–', 'breakaway feedforward in the swing-up (1 = on, 0 = the 1.7 law)'),
     'wStick': ('rad/s', 'arm speed over which the breakaway part fades out'),
     'aStick': ('rad/s²', 'smoothing of the sign of the wanted arm acceleration'),
     'fricStick': ('–', 'balance: breakaway duty at rest, fading to Coulomb as the arm moves (1 = on, 0 = Coulomb only)'),
-    'stab': ('–', 'stabilizer in Stabilize: 1 = PID, 3 = LQR (set by the controller choice above)'),
+    'stab': ('–', 'stabilizer in Stabilize: 1 = PID, 2 = pole placement, 3 = LQR (set by the controller choice above)'),
     'Kp1': ('duty/rad', 'PID: proportional gain on pendulum angle θ1'),
     'Kd1': ('duty·s/rad', 'PID: gain on pendulum speed θ̇1 (from the estimator)'),
     'Kp0': ('duty/rad', 'PID: proportional gain on arm error θ0 − r'),
     'Ki0': ('duty/(rad·s)', 'PID: integral gain on arm error θ0 − r (integral reset one period after each catch)'),
     'Kd0': ('duty·s/rad', 'PID: gain on arm speed θ̇0 (from the estimator)'),
+    'Kpp0': ('duty/rad', 'pole placement: gain on arm angle θ0 (duty = −Kpp·(x − [r 0 0 0]))'),
+    'Kpp1': ('duty/rad', 'pole placement: gain on pendulum angle θ1'),
+    'Kpp2': ('duty·s/rad', 'pole placement: gain on arm speed'),
+    'Kpp3': ('duty·s/rad', 'pole placement: gain on pendulum speed'),
 }
 READ_ONLY = {'Ts', 'rearm', 'modelArmSign', 'modelPendSign'}
 # Controller periods (firmware 1.7: onboard_rates.h). The LQR gain for each comes from the design's Q and R.
@@ -158,7 +211,7 @@ class OnboardPage:
     # ------------------------------------------------------------------ layout
     def build(self, v):
         a = self.app
-        a.text(v, 'The ESP32 runs the controller itself (firmware 1.13: LQR or PID balance, every 4, 2 or 1 ms, pendulum read at 1 kHz, all firmware trips active). '
+        a.text(v, 'The ESP32 runs the controller itself (firmware 1.14: PID, pole-placement or LQR balance, every 4, 2 or 1 ms, pendulum read at 1 kHz, all firmware trips active). '
                   'This page starts it, keeps the heartbeat, shows its state and records the run. '
                   'STOP / DISABLE, unticking the 12 V box or closing the app stops the motor (heartbeat within 300 ms).', small=True)
 
@@ -182,6 +235,9 @@ class OnboardPage:
         self.sign_button = a.button(g, 'Set profile signs to the model’s (armSign +1, pendSign −1)', self.set_signs)
 
         g = a.group(v, '2 · Run — MOVES MOTOR')
+        g.addWidget(W.QLabel('Preset (overrides the controller, period, duty limit and current limiter when Start is pressed)'))
+        self.preset = W.QComboBox(); self.preset.addItems([p['label'] for p in PRESETS]); g.addWidget(self.preset)
+        self.preset_how = a.text(g, '', small=True); self.preset.currentIndexChanged.connect(self.preset_changed)
         self.controller = W.QComboBox(); self.controller.addItems([c['label'] for c in CONTROLLERS]); g.addWidget(self.controller)
         self.how = a.text(g, '', small=True); self.controller.currentIndexChanged.connect(self.controller_changed); self.controller_changed()
         self.period = W.QComboBox(); g.addWidget(W.QLabel('Controller period'))
@@ -214,6 +270,19 @@ class OnboardPage:
         a.button(g, 'Measure controller CPU time on the MCU', self.bench)
         a.text(g, 'Design values come from matlab/simulink_r2026a/controllers/hybrid/ctrl_hybrid_design.m (export_onboard). '
                   'Knobs can only be changed while DISARMED.', small=True)
+
+    def preset_changed(self, *_):
+        p = PRESETS[self.preset.currentIndex()]
+        self.preset_how.setText(p['how'])
+        if p['key'] == 'none':
+            return
+        keys = [c['key'] for c in CONTROLLERS]; self.controller.setCurrentIndex(keys.index(p['controller']))
+        for k in range(self.period.count()):
+            if abs(self.period.itemData(k) - 0.004) < 1e-9:
+                self.period.setCurrentIndex(k)
+        self.rec_duty.setValue(p['duty'] * 100); self.rec_slew.setValue(10000)
+        self.no_limit.setChecked(p['seconds'] <= 0)
+        if p['seconds'] > 0: self.rec_seconds.setValue(p['seconds'])
 
     def controller_changed(self, *_):
         self.how.setText(CONTROLLERS[self.controller.currentIndex()]['how'])
@@ -392,10 +461,10 @@ class OnboardPage:
                            'modelArmSign': 'arm sign the model was identified with', 'modelPendSign': 'pendulum sign the model was identified with'}.get(name, meaning)
             item = W.QTableWidgetItem(name); item.setFlags(item.flags() & ~QtCore.Qt.ItemIsEditable); self.table.setItem(r, 0, item)
             val = W.QTableWidgetItem(str(value).lower() if isinstance(value, bool) else f'{value:.10g}')
-            if name in READ_ONLY or name in ('swingUp', 'stab'):
+            if name in READ_ONLY or name in ('swingUp', 'stab', 'swKind'):
                 val.setFlags(val.flags() & ~QtCore.Qt.ItemIsEditable)
             self.table.setItem(r, 1, val)
-            for col, text in ((2, unit), (3, meaning if name not in ('swingUp', 'stab') else 'set by the controller choice above')):
+            for col, text in ((2, unit), (3, meaning if name not in ('swingUp', 'stab', 'swKind') else 'set by the controller choice above')):
                 it = W.QTableWidgetItem(text); it.setFlags(it.flags() & ~QtCore.Qt.ItemIsEditable); self.table.setItem(r, col, it)
         self.table.resizeColumnsToContents()
         self.app.report('Controller knobs', f'{len(self.params)} values read from the device.')
@@ -404,7 +473,7 @@ class OnboardPage:
         out = {}
         for r in range(self.table.rowCount()):
             name = self.table.item(r, 0).text()
-            if name in READ_ONLY or name in ('swingUp', 'stab'):
+            if name in READ_ONLY or name in ('swingUp', 'stab', 'swKind'):
                 continue
             text = self.table.item(r, 1).text().strip()
             try:
@@ -434,17 +503,30 @@ class OnboardPage:
         a = self.app; d = a.device
         if not self.supported():
             raise RuntimeError('Connect to firmware 1.6 or newer (onboard control)')
+        preset = PRESETS[self.preset.currentIndex()]
+        if preset['key'] != 'none':
+            self.preset_changed()                              # the preset wins over whatever the combos show
+            if preset['iLimit'] > 0 and 'iLimit' not in (self.params or d.onboard_params() or {}):
+                raise RuntimeError(f'{preset["label"]} needs firmware {preset["needs_fw"]} or newer (this is {d.identity.get("firmware", "?")}); flash firmware/ first')
         entry = CONTROLLERS[self.controller.currentIndex()]
         if entry.get('needs') and entry['needs'] not in str(d.identity.get('onboardStabilizers', '')).split(','):
-            raise RuntimeError(f'{entry["label"]} needs firmware 1.13 or newer (this is {d.identity.get("firmware", "?")}); '
+            raise RuntimeError(f'{entry["label"]} needs firmware {entry.get("since", "1.13")} or newer (this is {d.identity.get("firmware", "?")}); '
                                'flash firmware/ first')
-        a.authorize_run()                                  # DISARMED, 12 V box, centered, finite limits; enables motion
+        if entry.get('needs_swingup') and entry['needs_swingup'] not in str(d.identity.get('onboardSwingUps', '')).split(','):
+            # older firmware ignores swKind and would quietly run the plain energy law
+            raise RuntimeError(f'{entry["label"]} needs firmware {entry.get("since")} or newer (this is {d.identity.get("firmware", "?")}); '
+                               'flash firmware/ first')
+        if entry['start'].get('swKind') and abs(self.period.currentData() - 0.004) > 1e-9:
+            raise ValueError('The RL swing-up is trained for the 4 ms controller period; choose 4 ms')
+        a.authorize_run()                                 # DISARMED, 12 V box, centered, finite limits; enables motion
         if a.busy:
             d.inhibit = True; raise RuntimeError('Wait for the current task or cancel it')
         periods = d.identity.get('onboardPeriods') or [0.004]
         ts = self.period.currentData()
         if not any(abs(ts - p) < 1e-9 for p in periods):
             d.inhibit = True; raise ValueError(f'This firmware supports only {", ".join(f"{p * 1e3:g} ms" for p in periods)}; flash 1.7 for faster periods')
+        if entry['start'].get('stab') == 2 and abs(ts - 0.004) > 1e-9:
+            d.inhibit = True; raise ValueError('Pole placement is designed for the 4 ms controller period; choose 4 ms')
         if d.record:
             d.inhibit = True; raise RuntimeError('Finish the live recording (Live tab) before starting an onboard run')
         if self.pending_burst:
@@ -460,9 +542,14 @@ class OnboardPage:
                 if (info.get('active') or info.get('pending')) and d.cancel_burst() is not None:
                     notes.append('a left-over device capture was cancelled')
                 # Profile changes must happen before recording starts (the MCU refuses them while recording).
+                if preset['key'] != 'none':
+                    c = copy.deepcopy(d.config); c.update(maxDuty=preset['duty'], slewPerSecond=100., maxDuration=preset['seconds'])
+                    d.apply(c); notes.append(f'preset "{preset["key"]}": maxDuty {preset["duty"] * 100:g} %, slew 100 /s, ' + (f'run length {preset["seconds"]:g} s' if preset['seconds'] > 0 else 'no run-length limit'))
                 if record and d.config.get('streamHz') != STREAM_HZ:
                     c = copy.deepcopy(d.config); c['streamHz'] = STREAM_HZ; d.apply(c); notes.append(f'stream {STREAM_HZ} Hz')
                 params = d.onboard_params()
+                if preset['key'] != 'none' and 'iLimit' in params and abs(params['iLimit'] - preset['iLimit']) > 1e-9:
+                    params = d.onboard_params({'iLimit': preset['iLimit']}); notes.append(f'current limiter {preset["iLimit"]:g} A' if preset['iLimit'] else 'current limiter off')
                 if abs(params.get('Ts', 0.004) - ts) > 1e-9:
                     params = d.onboard_params({'Ts': ts}); notes.append(f'controller period {ts * 1e3:g} ms (design LQR gain for it)')
                 armed_s = None
@@ -472,7 +559,7 @@ class OnboardPage:
                     armed_s = round(min(limit, .95 * BURST_BUDGET / per_s), 1)
                     d.arm_burst(armed_s); armed = True; notes.append(f'high-rate capture armed for {armed_s:g} s')
                 meta = a.metadata() | {'purpose': 'onboard', 'controller': entry['key'], 'controller_label': entry['label'],
-                                       'start': entry['start'], 'controller_period_s': ts, 'onboard_params': copy.deepcopy(params),
+                                       'start': entry['start'], 'preset': preset['key'], 'controller_period_s': ts, 'onboard_params': copy.deepcopy(params),
                                        'burst_seconds': armed_s}
                 if path:
                     d.start_record(path, meta)
