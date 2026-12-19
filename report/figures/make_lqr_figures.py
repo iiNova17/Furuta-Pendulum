@@ -14,7 +14,7 @@ from matplotlib.colors import LinearSegmentedColormap
 from scipy.io import loadmat
 
 HERE = Path(__file__).resolve().parent
-NAVY, STEEL, LIGHT, TERRA, GREY = '#143C6E', '#43638B', '#4C87AD', '#CC7451', '#888888'
+NAVY, STEEL, LIGHT, TERRA, GREY = '#1C1D21', '#6B7480', '#9AA3AD', '#C62828', '#888888'
 plt.rcParams.update({'font.family': 'serif', 'font.serif': ['CMU Serif', 'Latin Modern Roman', 'Computer Modern Roman', 'DejaVu Serif'],
                      'mathtext.fontset': 'cm', 'font.size': 9, 'axes.labelsize': 9, 'legend.fontsize': 8, 'xtick.labelsize': 8,
                      'ytick.labelsize': 8, 'axes.grid': True, 'grid.color': '#dddddd', 'grid.linewidth': .6,
@@ -22,8 +22,8 @@ plt.rcParams.update({'font.family': 'serif', 'font.serif': ['CMU Serif', 'Latin 
                      'savefig.bbox': 'tight', 'savefig.pad_inches': .02, 'lines.linewidth': 1.1})
 TW = 6.3
 D = loadmat(HERE / 'lqr_data.mat', squeeze_me=True, struct_as_record=False)
-BLUES = LinearSegmentedColormap.from_list('b', ['#e8eef6', LIGHT, NAVY])
-WARM = LinearSegmentedColormap.from_list('w', ['#fbf3e6', '#f5e6b2', TERRA, '#7a2e14'])
+BLUES = LinearSegmentedColormap.from_list('b', ['#EEF0F2', LIGHT, NAVY])
+WARM = LinearSegmentedColormap.from_list('w', ['#fbf3e6', '#f5e6b2', TERRA, '#7F1D1D'])
 
 
 def cells(ax, Z, fmt, dark):
@@ -46,10 +46,10 @@ for ax, Z, cm, lab, fmt, dark, lim in [
 fail = ~np.asarray(getattr(M, 'pass'), bool)
 r, c = np.nonzero(fail)
 axs[0].plot(c, r, 'x', color=GREY, ms=5, mew=1.2)
-axs[1].contour(M.ipk, levels=[1.5], colors=['#7a2e14'], linewidths=1.2, linestyles='--')
+axs[1].contour(M.ipk, levels=[1.5], colors=['#7F1D1D'], linewidths=1.2, linestyles='--')
 for ax in axs:
     ax.plot(list(th1).index(5.0), int(np.argmin(abs(du - .15))), 's', mfc='none', mec='k', ms=11, mew=1.2)
-    ax.plot(list(th1).index(4.5), int(np.argmin(abs(du - .16))), 'o', mfc='none', mec='#2d6a3e', ms=12, mew=1.5)
+    ax.plot(list(th1).index(4.5), int(np.argmin(abs(du - .16))), 'o', mfc='none', mec='#0D7480', ms=12, mew=1.5)
 fig.tight_layout(w_pad=1.2); fig.savefig(HERE / 'fig_lqr_map.pdf'); plt.close(fig)
 
 # ---- 1b. the same map as a surface: height = ITAE, colour = peak current ---------------------
@@ -64,10 +64,10 @@ ax = fig.add_axes([-.02, -.04, .86, 1.08], projection='3d', computed_zorder=Fals
 ax.plot_surface(X, Y, Z, facecolors=WARM(norm(M.ipk)), rstride=1, cstride=1, linewidth=.3,
                 edgecolor='#555555', antialiased=True, shade=False, alpha=.95)
 z0 = .07
-ax.contour(X, Y, M.ipk, levels=[1.5], zdir='z', offset=z0, colors=['#7a2e14'], linewidths=1.3, linestyles='--')
-ax.contour(X, Y, M.ipk, levels=[1.35], zdir='z', offset=z0, colors=['#2d6a3e'], linewidths=1.3)
+ax.contour(X, Y, M.ipk, levels=[1.5], zdir='z', offset=z0, colors=['#7F1D1D'], linewidths=1.3, linestyles='--')
+ax.contour(X, Y, M.ipk, levels=[1.35], zdir='z', offset=z0, colors=['#0D7480'], linewidths=1.3)
 ax.scatter(X[~ok], Y[~ok], np.full((~ok).sum(), z0), marker='x', color='#3a1206', s=22, depthshade=False)
-for (xv, yv, mk, col, lab, dz, dx) in [(5.0, .15, 's', 'k', 'start', .03, 1.3), (4.5, .16, 'o', '#2d6a3e', 'stiff design', .06, -.6)]:
+for (xv, yv, mk, col, lab, dz, dx) in [(5.0, .15, 's', 'k', 'start', .03, 1.3), (4.5, .16, 'o', '#0D7480', 'stiff design', .06, -.6)]:
     j, i = int(np.argmin(abs(du - yv))), list(th1).index(xv)
     ax.plot([xv, xv], [yv, yv], [z0, M.itae[j, i]], color=col, lw=1, zorder=10)
     ax.scatter([xv], [yv], [M.itae[j, i]], marker=mk, color=col, s=36, depthshade=False, zorder=11)
@@ -91,7 +91,7 @@ for k, (key, col, lab) in enumerate([('stiff', TERRA, r'$\theta_{1,\max}=4.5^\ci
     ax.hlines(yy, 0.75, ipk, color=col, alpha=.35, lw=1.6)
     ax.plot(ipk[ok], yy[ok], 'o', color=col, ms=6, label=lab + ' (passed)')
     ax.plot(ipk[~ok], yy[~ok], 'x', color=col, ms=7, mew=1.8, label=lab + ' (failed)')
-ax.axvline(1.5, color='#7a2e14', ls='--', lw=1.2); ax.text(1.505, n - .45, 'trip level 1.5 A', color='#7a2e14', fontsize=7.5)
+ax.axvline(1.5, color='#7F1D1D', ls='--', lw=1.2); ax.text(1.505, n - .45, 'trip level 1.5 A', color='#7F1D1D', fontsize=7.5)
 labels = [p.replace('pendulum', r'$\tilde G$').replace('arm friction', r'$\tilde B_{eq}$') for p in D['soft'].plant]
 ax.set_yticks(y); ax.set_yticklabels(labels, fontsize=7.5)
 for b, txt in enumerate(['nominal timing', '+1 controller period of delay', 'pendulum sensor lag 10 ms']):
@@ -118,7 +118,7 @@ im = ax.imshow(MD.ipk, origin='lower', aspect='auto', cmap=WARM, vmin=1.1, vmax=
                extent=(-.1, 1.1, MD.lag[0] - .5, MD.lag[-1] + .5))
 S, L = np.meshgrid(MD.s, MD.lag); trip = np.asarray(MD.trip, bool)
 ax.plot(S[trip], L[trip], 'x', color='#3a1206', ms=5, mew=1.2)
-ax.plot(S[~trip], L[~trip], 'o', color='#2d6a3e', ms=4)
+ax.plot(S[~trip], L[~trip], 'o', color='#0D7480', ms=4)
 ax.set_xticks([0, .2, .4, .6, .8, 1]); ax.set_xticklabels(['soft', '', '', '', '', 'stiff'])
 ax.set_xlabel('Design (linear blend of the two weightings)'); ax.set_ylabel('Pendulum sensor lag [ms]'); ax.grid(False)
 cb = fig.colorbar(im, ax=ax, fraction=.05, pad=.02); cb.set_label('Peak armature current [A]', fontsize=7.5); cb.ax.tick_params(labelsize=7)

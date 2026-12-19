@@ -1,0 +1,26 @@
+\section*{Summary}
+\phantomsection\addcontentsline{toc}{section}{Summary}
+A Furuta pendulum (DC-motor arm, free pendulum, ESP32-S3 controller) was modeled, identified from rig measurements, and controlled by a hybrid controller: a Stateflow supervisor that switches between a swing-up law, a stabilizer (PID, pole placement or LQR) and a safety stop. Every design was verified in a Simulink and Simscape harness of the rig before it ran on the hardware. Table~\ref{tab:summary} gives the main results.
+
+\begin{table}[htbp]
+\centering
+\caption{Main results and where to find them.}
+\label{tab:summary}
+\small
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{2.3cm}X>{\raggedright\arraybackslash}p{1.9cm}@{}}
+\toprule
+Topic & Result & Section \\
+\midrule
+Model & Nonlinear model with four mechanical states and motor, validated by open-loop simulation; arm speed 90\,\% and pendulum angle 79\,\% mean fit on the 2026-11-20 validation runs; Simscape plant identical to it to round-off & \ref{sec:estimation}, \ref{sec:reid}, \ref{sec:harness_plant} \\
+Rig change & Arm breakaway friction halved (13 to 6\,\% duty); pendulum reading lags by 9 to 15\,ms & \ref{sec:reid_findings} \\
+LQR & Balanced the pendulum, but oscillated at 9 to 11\,Hz with the duty at its limit, because the lag margin was 6\,ms & \ref{sec:lqr_hw}, \ref{sec:reid_lqr} \\
+Observer & Model-based observer removes the lag; pendulum within 1 to $2^\circ$ rms at 0.3\,A & \ref{sec:cu} \\
+PID & Tuned PID: $1.2^\circ$ rms, half the push ITAE of the LQR, and the only controller that kept the pendulum through all pushes & \ref{sec:pid_final}, \ref{sec:ctrl_compare} \\
+Pole placement & Poles from 0.5\,\% overshoot and 0.22\,s settling; the only design to pass the arm step in simulation; held 9 of 10 rig runs with the arm closest to center & \ref{sec:pp} \\
+Swing-up & Energy law 2 to 4\,s on the rig; learned correction 1.0\,s, and 0.38 to 0.40\,s with a 0.9 duty ceiling and a current limit & \ref{sec:swingup}, \ref{sec:rl} \\
+Tools & Furuta Lab application (measure, identify, run, record, live dashboard with the hybrid state), Simulink hardware in the loop with the Stateflow controller on the rig, and a digital twin that follows the rig in both modes & \ref{sec:app}, \ref{sec:twin} \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\noindent\emph{Layout.} Part~I derives the model. Part~II identifies its parameters and re-identifies them after the rig changed. Part~III designs and compares the controllers on a Simulink harness and on the rig. Part~IV describes the software. The contribution of each member follows Part~IV.

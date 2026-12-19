@@ -16,7 +16,7 @@ from matplotlib import colors as mcolors
 from scipy.io import loadmat
 
 HERE = Path(__file__).resolve().parent
-NAVY, STEEL, LIGHT, TERRA, GREY, GREEN = '#143C6E', '#43638B', '#4C87AD', '#CC7451', '#888888', '#2d6a3e'
+NAVY, STEEL, LIGHT, TERRA, GREY, GREEN = '#1C1D21', '#6B7480', '#9AA3AD', '#C62828', '#888888', '#0D7480'
 plt.rcParams.update({'font.family': 'serif', 'font.serif': ['CMU Serif', 'Latin Modern Roman', 'Computer Modern Roman', 'DejaVu Serif'],
                      'mathtext.fontset': 'cm', 'font.size': 9, 'axes.labelsize': 9, 'legend.fontsize': 8, 'xtick.labelsize': 8,
                      'ytick.labelsize': 8, 'axes.grid': True, 'grid.color': '#dddddd', 'grid.linewidth': .6,
@@ -24,8 +24,8 @@ plt.rcParams.update({'font.family': 'serif', 'font.serif': ['CMU Serif', 'Latin 
                      'savefig.bbox': 'tight', 'savefig.pad_inches': .02, 'lines.linewidth': 1.1})
 TW = 6.3
 D = loadmat(HERE / 'swingup_data.mat', squeeze_me=True, struct_as_record=False)
-BLUES = LinearSegmentedColormap.from_list('b', ['#e8eef6', LIGHT, NAVY])
-WARM = LinearSegmentedColormap.from_list('w', ['#fbf3e6', '#f5e6b2', TERRA, '#7a2e14'])
+BLUES = LinearSegmentedColormap.from_list('b', ['#EEF0F2', LIGHT, NAVY])
+WARM = LinearSegmentedColormap.from_list('w', ['#fbf3e6', '#f5e6b2', TERRA, '#7F1D1D'])
 F = D['final']
 a_fin, wc_fin, E0 = float(F.a_push), float(F.wc), float(F.E0)
 G, Jp = float(D['p'].G), float(D['p'].Jp)
@@ -98,7 +98,7 @@ axs[0].axhline(E0, ls='--', color=GREY, lw=.8); axs[0].text(5.95, E0 + .03, r'$E
 axs[0].set_ylabel(r'$e = E/2\tilde G$'); axs[0].set_ylim(-1.1, .25); axs[0].legend(loc='center right')
 axs[1].plot(t, R.th1, color=NAVY, label=r'$\theta_1$ (0 upright)'); axs[1].plot(t, R.th0, color=TERRA, label=r'$\theta_0$')
 axs[1].set_ylabel('Angle [deg]'); axs[1].set_ylim(-190, 190); axs[1].set_yticks([-180, -90, 0, 90, 180]); axs[1].legend(loc='lower right', ncol=2)
-axs[2].plot(t, R.i, color=STEEL, lw=.8); axs[2].axhline(1.5, ls='--', color='#7a2e14', lw=.9); axs[2].axhline(-1.5, ls='--', color='#7a2e14', lw=.9)
+axs[2].plot(t, R.i, color=STEEL, lw=.8); axs[2].axhline(1.5, ls='--', color='#7F1D1D', lw=.9); axs[2].axhline(-1.5, ls='--', color='#7F1D1D', lw=.9)
 axs[2].set_ylabel('Current [A]'); axs[2].set_xlabel('Time [s]'); axs[2].set_xlim(0, 6)
 for a in axs:
     a.axvline(tc, color=GREEN, lw=1)
@@ -160,7 +160,7 @@ for k, c in enumerate(cands):
         else:
             axs[0].plot(min(c.th0[j], 125), y, ls='', color=TERRA, **style)
             axs[1].plot(np.nan_to_num(c.tcap[j], nan=8), y, ls='', color=TERRA, **style)
-axs[0].axvline(100, ls='--', color='#7a2e14', lw=.9); axs[0].text(99, len(cands) - .45, 'SafeStop', ha='right', fontsize=7)
+axs[0].axvline(100, ls='--', color='#7F1D1D', lw=.9); axs[0].text(99, len(cands) - .45, 'SafeStop', ha='right', fontsize=7)
 axs[0].set_xlabel(r'Largest $|\theta_0|$ [deg]'); axs[1].set_xlabel('Time to catch [s]')
 axs[0].set_yticks(range(len(cands))); axs[0].set_yticklabels(labels); axs[0].set_ylabel(r'$a_p$ [rad/s$^2$] / $\omega_c$ [rad/s]')
 for name, m_ in mk.items():

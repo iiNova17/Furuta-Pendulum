@@ -1,0 +1,640 @@
+%======================================================================
+\part{Identification}
+
+\section{Parameter Estimation}
+\label{sec:estimation}
+%======================================================================
+The parameters of section~\ref{sec:estmodels} were determined from experiments on the assembled pendulum only (Figure~\ref{fig:stages}). Following the usual identification practice of fitting a structured model and validating it on separate data~\cite{ljung}, a free swing with the arm locked gives the pendulum ratios, square-wave runs with the pendulum hanging give the electrical and arm parameters and the coupling, a simulation-error refinement corrects the parameters hurt by the noisy acceleration, and separate runs, used in no fit, measure the agreement.
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[
+  box/.style={draw=ink, thick, rounded corners=2pt, fill=paper, align=center, font=\small, minimum height=1.15cm, text width=2.6cm},
+  res/.style={box, fill=silverlt},
+  arr/.style={-{Stealth}, thick, color=ink},
+  node distance=0.3cm]
+  \node[box] (sw) {Free swing\\arm locked\\$\theta_1$};
+  \node[box, right=of sw] (fsw) {Least squares\\equation~\ref{eq:swing}};
+  \node[res, right=of fsw] (psw) {$\tilde J_p/\tilde G,\ \tilde b_1/\tilde G$\\$\tilde\tau_p/\tilde G$};
+  \node[box, below=1.0cm of sw] (sq) {Square waves\\pendulum hanging\\$d,\ i,\ \theta_0,\ \theta_1$};
+  \node[box, right=of sq] (pr) {Timing,\\filtering,\\derivatives};
+  \node[box, right=of pr] (ls) {Least squares\\equations~\ref{eq:elec_reg},\\\ref{eq:pend_reg} and~\ref{eq:arm_reg}};
+  \node[box, right=of ls] (oe) {Refinement\\equation~\ref{eq:oe}};
+  \node[res, below=0.9cm of oe] (val) {Validation on\\separate runs};
+  \draw[arr] (sw) -- (fsw); \draw[arr] (fsw) -- (psw);
+  \draw[arr] (sq) -- (pr); \draw[arr] (pr) -- (ls); \draw[arr] (ls) -- (oe); \draw[arr] (oe) -- (val);
+  \draw[arr] (psw.south) -- (ls.north);
+\end{tikzpicture}
+\caption{Parameter estimation procedure used in this work.}
+\label{fig:stages}
+\end{figure}
+
+\subsection{Experimental Setup}
+The instrumentation is in Table~\ref{tab:setup}. The firmware loops at 1\,kHz, stores a record every 2\,ms and streams every second one over USB. Raw encoder counts, pendulum angle, current-sensor voltage, applied duty and device configuration are saved. The \emph{applied} duty is the fit input, so the slew limit and the driver standby at reversals are included. Powered runs were limited to $\pm 120^\circ$ arm travel, 50\,\% duty and 1.5\,A filtered current, with a heartbeat stop.
+
+\begin{table}[htbp]
+\centering
+\caption{Instrumentation and data acquisition (sensor data from~\cite{as5600, acs712, tb6612}).}
+\label{tab:setup}
+\small
+\begin{tabular}{@{}p{2.6cm}p{6.9cm}p{5.2cm}@{}}
+\toprule
+Quantity & Sensor / device & Resolution and sampling \\
+\midrule
+Arm angle $\theta_0$ & 11 PPR quadrature encoder on the motor shaft, $\times 4$, 34:1 gearbox & 1496 counts/rev ($0.24^\circ$) \\
+Pendulum angle $\theta_1$ & AS5600 12-bit magnetic encoder (I$^2$C) & $0.088^\circ$, read at 500\,Hz \\
+Current $i$ & ACS712-05B (185\,mV/A) on the ESP32-S3 ADC & 2\,kHz, 8 conversions averaged \\
+ & on-board 2nd-order Butterworth filter & 40\,Hz cut-off, 5.6\,ms delay \\
+Voltage $V$ & TB6612FNG, 20\,kHz PWM, $V = d\,V_s$ & $V_s = 12\,\mathrm{V}$, 10-bit duty \\
+Data stream & ESP32-S3 to desktop application & 250\,Hz per channel \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsubsection{Experiments}
+Table~\ref{tab:runs} lists the experiments. The two free swings used the arm locked at the center by a rod, the motor unpowered, and releases from about $40^\circ$ and $32^\circ$. Driven runs are centered square waves with a whole number of periods per frequency (about 4\,s) and a quarter-period phase shift, so the arm swings symmetrically. Frequencies are at least 25\,\% from the pendulum natural frequency (1.99\,Hz), because near resonance the pendulum passes horizontal and small parameter errors change the response strongly. Amplitudes of 20 to 28\,\% duty stay above the friction level (about 7\,\%) and inside the travel limit. Three runs were used for fitting and three others only for validation.
+
+\begin{table}[htbp]
+\centering
+\caption{Experiments. The amplitude is the peak duty cycle of the square wave; $|\varphi|_{\max}$ is the largest pendulum angle from hanging and $|i|_{99}$ the 99th percentile of the current magnitude.}
+\label{tab:runs}
+\small
+\begin{tabular}{@{}llllll@{}}
+\toprule
+Experiment & Amplitude & Frequencies [Hz] & $|\varphi|_{\max}$ & Arm range & $|i|_{99}$ \\
+\midrule
+Free swing 1, 2 & -- (arm locked) & -- & $40^\circ$, $32^\circ$ & -- & -- \\
+Fit 1 & 25\,\% & 1, 1.4, 3.5, 4.5 & $57^\circ$ & $-52^\circ$ to $56^\circ$ & 0.77\,A \\
+Fit 2 & 25\,\% & 1, 1.4, 3.5, 4.5 & $53^\circ$ & $-42^\circ$ to $65^\circ$ & 0.77\,A \\
+Fit 3 & 20\,\% & 1.2, 2.7, 3.5, 5 & $27^\circ$ & $-1^\circ$ to $22^\circ$ & 0.63\,A \\
+Validation 1 & 22\,\% & 1.1, 3, 4 & $51^\circ$ & $-42^\circ$ to $39^\circ$ & 0.69\,A \\
+Validation 2 & 28\,\% & 1.3, 2.6, 3.8, 5 & $86^\circ$ & $-41^\circ$ to $52^\circ$ & 0.83\,A \\
+Validation 3 & 24\,\% & 0.9, 1.5, 3.3, 4.2 & $64^\circ$ & $-46^\circ$ to $67^\circ$ & 0.76\,A \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Four more runs were recorded but not used: a near-resonance run (swing to $104^\circ$), which shifted $\tilde h$ against the refinement and lowered the validation fit; runs at 30 and 15\,\% that exposed the arm friction shape (section~\ref{sec:lsresults}); and a stall test (arm locked, steps of $\pm 6$ to $\pm 15$\,\%) for the standstill resistance and the play.
+
+\subsection{Signal Processing}
+\label{sec:processing}
+Each channel has its own timestamp. Recordings are resampled to 4\,ms (median interval) on the longest gap-free stretch, the duty is held constant between samples, and the 5.6\,ms delay of the current filter is removed. Every signal passes a zero-phase second-order Butterworth low-pass at $f_d = 40\,\mathrm{Hz}$, and velocities and accelerations are central differences. The regressors (for example $\sgn(\dot\theta_0)$, $\sin\theta_1\,\dot\theta_1^2$) are formed afterward, and both sides of each regression are filtered again at $f_p = 10\,\mathrm{Hz}$ and decimated to $4 f_p$. Samples near the ends, at zero duty (equation~\ref{eq:elec_reg}) and with the arm stuck or slower than $\omega_{\min}$ (equation~\ref{eq:arm_reg}) are excluded. A grid of $f_d$ (15 to 60\,Hz) and $f_p$ (4 to 15\,Hz) gave the same validation fit within 0.6 points for all $f_p \le 10\,\mathrm{Hz}$ ($f_p = 15\,\mathrm{Hz}$ was 1 to 1.5 points worse), so the filters do not limit accuracy.
+
+\subsubsection{Pendulum Timing Correction}
+The pendulum angle lags the arm and current. Shifting the pendulum timestamps earlier by a trial delay gives the fit of Figure~\ref{fig:delay}, which peaks at 7 to 8\,ms and changes by less than 0.3\,\% between 6 and 9\,ms, so 7\,ms is used. The cause may be the AS5600 filter or gearbox play; a fixed shift covers both.
+
+\begin{figure}[htbp]
+\centering
+\begin{subfigure}[b]{0.48\textwidth}\centering
+\includegraphics[width=\linewidth]{fig_delay.pdf}
+\caption{Coefficient of determination of the pendulum equation (equation~\ref{eq:pend_reg}) on the three fit runs against the timing correction of the pendulum angle.}
+\label{fig:delay}
+\end{subfigure}\hfill
+\begin{subfigure}[b]{0.48\textwidth}\centering
+\includegraphics[width=\linewidth]{fig_friction.pdf}
+\caption{Friction current of the arm against the arm speed, for all driven experiments, compared with the identified linear friction model.}
+\label{fig:friction}
+\end{subfigure}
+\caption{Timing correction of the pendulum angle (a) and shape of the arm friction (b).}
+\label{fig:delay_friction}
+\end{figure}
+
+\subsection{Free-Swing Results}
+\label{sec:swingresults}
+Equation~\ref{eq:swing} fitted to the two swings gives Table~\ref{tab:swing}. They agree within 0.1\,\% in $\tilde J_p/\tilde G$ and the natural frequency, and the arm encoder did not move by a count. The dry-friction term raises the coefficient of determination from 0.9907 to 0.9924 and the fit follows the whole decay (Figure~\ref{fig:swing}).
+
+\begin{table}[htbp]
+\centering
+\caption{Free-swing results (both swings fitted together).}
+\label{tab:swing}
+\small
+\begin{tabular}{@{}lll@{}}
+\toprule
+Quantity & Value & Note \\
+\midrule
+$\tilde J_p/\tilde G$ & $6.393\times10^{-3}\,\mathrm{s^2}$ & $\pm0.2\,\%$; swings: $6.390$, $6.396\times10^{-3}$ \\
+$\tilde b_1/\tilde G$ & $3.78\times10^{-3}\,\mathrm{s}$ & $\pm7\,\%$ \\
+$\tilde\tau_p/\tilde G$ & $0.0174\,\mathrm{rad}$ ($1.0^\circ$) & $\pm5\,\%$; amplitude loss $2.0^\circ$ per half period \\
+$\omega_n$ & $12.51\,\mathrm{rad/s}$ ($1.99\,\mathrm{Hz}$) & swings: 12.510 and 12.504\,rad/s \\
+$\zeta$ (viscous part) & 0.024 & \\
+Equivalent length $g\,\tilde J_p/\tilde G$ & 6.27\,cm & \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.78\textwidth]{fig_swing.pdf}
+\caption{Measured free swing (released from $40^\circ$) and the simulated swing of equation~\ref{eq:swing} with the fitted viscous and dry friction. The shaded interval, before the release, is not used in the fit.}
+\label{fig:swing}
+\end{figure}
+
+\subsection{Least-Squares Results}
+\label{sec:lsresults}
+\subsubsection{Electrical Parameters}
+Equation~\ref{eq:elec_reg} on 911 driven samples gives $R_m = 3.425\,\Omega$ and $K_b = 0.4814\,\mathrm{V\,s/rad}$ ($R^2 = 0.995$). Run by run, $R_m$ varies from 3.34 to 3.83\,$\Omega$ because voltage and speed rise and fall together in a square wave, so pooling is needed. The stall test gave $4.13\,\Omega$, higher because the brush contact resistance depends on the rotor position; the running value is the one that describes the running motor.
+
+\subsubsection{Coupling and Arm Parameters}
+Equation~\ref{eq:pend_reg} with the free-swing ratios fixed gives $\tilde h/\tilde G = 6.22\times10^{-3}\,\mathrm{s^2}$ ($R^2 = 0.933$), an arm length of 6.10\,cm (equation~\ref{eq:Larm}). Equation~\ref{eq:arm_reg} then gives $\tilde J_a = 5.634\times10^{-3}$, $\tilde G = 0.0290\,\mathrm{A}$, $\tilde B_{eq} = 0.0161$, $\tilde\tau_{c+} = 0.258$ and $\tilde\tau_{c-} = 0.257\,\mathrm{A}$ ($R^2 = 0.995$). $\tilde G$ is the least certain ($\pm 9\,\%$), which matters little since $\tilde G$ enters mainly through the coupling ratio $\tilde h^2/(\tilde J_a \tilde J_p)$ of about 4\,\% (section~\ref{sec:stability}).
+
+\subsubsection{Shape of the Arm Friction}
+Subtracting the inertial and pendulum terms from the measured current leaves the friction current of Figure~\ref{fig:friction}. Above about 2\,rad/s it is nearly constant at 0.30 to 0.32\,A and even falls slightly, while the model $\tilde\tau_c + \tilde B_{eq}\dot\theta_0$ keeps rising; at low speed it is about 0.27\,A. The gearmotor thus behaves like Coulomb friction with little viscous part, and the model line fits only the speed range of the runs. This is why the 30\,\% run (6\,rad/s) changed the values and gave a negative $\tilde G$, and why fit and validation runs stay at 20 to 28\,\%.
+
+
+
+The driven runs lie above the breakaway, so it was measured with short pulses from rest. The arm first moved at 13\,\% (positive) and 14\,\% (negative) duty; with no back-EMF the breakaway is $d\,V_s/R_m$:
+\begin{equation}
+  \tilde\tau_{s+} = \frac{0.13 \cdot 12}{3.425} = 0.455\,\mathrm{A}, \qquad \tilde\tau_{s-} = \frac{0.14 \cdot 12}{3.425} = 0.490\,\mathrm{A},
+  \label{eq:breakaway}
+\end{equation}
+about 1.76 times the sliding friction. The first swing-up runs confirmed it: the controller applied 11.1\,\% and the arm stayed still for 9 to 27\,s. With sliding friction alone that duty moves the arm $285^\circ$ in 6\,s; with equation~\ref{eq:stick} it stays at rest. The validation fits change by less than 2 points (Python), and in the Simscape plant the arm-angle fit of the first validation run drops from 89.0 to 86.5\,\%.
+
+\subsection{Refinement Results}
+Refining $\tilde h$, $\tilde b_1$ and $\tilde\tau_p$ with equation~\ref{eq:oe} on nine 4\,s windows cut the cost from 336 to 270 and changed them by $+11.6$, $+10.3$ and $+26.3\,\%$. The rise of $\tilde h$ is the expected correction of the errors-in-variables bias (section~\ref{sec:estmodels}), giving an arm length of 6.81\,cm; the rise of the damping shows the pendulum is damped more while the arm moves. Refining the arm friction terms only traded open-loop arm drift between runs (Table~\ref{tab:variants}), so they stay at the least-squares values.
+
+\subsection{Validation}
+The model (equation~\ref{eq:scaled}) was simulated with the recorded duty of each validation run from the measured state, and scored by
+\begin{equation}
+  \mathrm{fit} = 100 \left(1 - \frac{\lVert \mathbf{y} - \hat{\mathbf{y}} \rVert}{\lVert \mathbf{y} - \bar y \rVert}\right)\ \%,
+  \label{eq:fit}
+\end{equation}
+where $\mathbf{y}$ is the measured signal, $\hat{\mathbf{y}}$ the simulated one and $\bar y$ the mean of the measurement (100\,\% is a perfect match, 0\,\% no better than a constant), over the whole run (about 15\,s) and with a restart from the measured state every 2\,s (the short-term accuracy that matters for control). Table~\ref{tab:validation} and Figure~\ref{fig:validation} give the result. Pendulum angle, arm speed and current are reproduced closely in all three runs, including the third, recorded after every modeling choice; the current is limited to about 88\,\% by sensor noise.
+
+\begin{table}[htbp]
+\centering
+\caption{Validation of the final model on the three validation runs (fit percentage; RMS error of the open-loop simulation in brackets).}
+\label{tab:validation}
+\small
+\begin{tabular}{@{}lccc@{}}
+\toprule
+ & Validation 1 & Validation 2 & Validation 3 \\
+\midrule
+Pendulum angle, open loop & 90\,\% ($1.4^\circ$) & 84\,\% ($3.3^\circ$) & 85\,\% ($2.9^\circ$) \\
+Pendulum angle, restarted every 2\,s & 90\,\% & 86\,\% & 88\,\% \\
+Arm angle, restarted every 2\,s & 88\,\% & 86\,\% & 86\,\% \\
+Arm angle, open loop & 89\,\% ($1.5^\circ$) & $-3$\,\% ($16.7^\circ$) & 42\,\% ($11.3^\circ$) \\
+Arm speed, open loop & 92\,\% & 93\,\% & 90\,\% \\
+Current, open loop & 88\,\% (0.043\,A) & 89\,\% (0.049\,A) & 88\,\% (0.048\,A) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.8\textwidth]{fig_validation.pdf}
+\caption{Measured arm angle, pendulum angle and current of validation runs 1 and 3 compared with the open-loop simulation of the final model driven by the recorded duty cycle. The titles give the fit of the arm angle, the pendulum angle and the current.}
+\label{fig:validation}
+\end{figure}
+
+Only the open-loop arm angle varies strongly (89 to $-3$\,\%), because it integrates the arm speed and a small friction asymmetry between directions makes it drift; a 0.02\,A shift of the current zero alone lowers it to about 50\,\%. With restarts every 2\,s the arm angle fits \textbf{86 to 88\,\%}, and feedback corrects slow drift. Section~\ref{sec:reid_val} repeats this validation for the model of 2026-11-20.
+
+Table~\ref{tab:variants} compares the variants: refining $\tilde h$ improves the pendulum, adding $\tilde b_1$ improves it further, and refining all nine parameters only moves the arm drift between runs, so $\tilde h$, $\tilde b_1$, $\tilde\tau_p$ is the final model. Four other methods did not improve the fit: voltage on the left of the arm equation (it only trades viscous for Coulomb friction), a constant driver voltage drop (0.14\,V), fixing $R_m$ at 4.1\,$\Omega$, and a smooth saturating friction.
+
+\begin{table}[htbp]
+\centering
+\caption{Comparison of the estimation variants on validation runs 1 / 2 / 3 (fit percentage).}
+\label{tab:variants}
+\small
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+Variant & Pendulum, open loop & Pendulum, 2\,s & Arm, 2\,s & Arm, open loop \\
+\midrule
+Least squares only & 86 / 73 / 77 & 86 / 76 / 81 & 88 / 86 / 86 & 89 / $-3$ / 42 \\
+Refined $\tilde h$ & 86 / 80 / 82 & 88 / 83 / 85 & 88 / 86 / 86 & 89 / $-3$ / 42 \\
+\textbf{Refined $\tilde h$, $\tilde b_1$, $\tilde\tau_p$} & \textbf{90 / 84 / 85} & \textbf{90 / 86 / 88} & \textbf{88 / 86 / 86} & \textbf{89 / $-3$ / 42} \\
+Refined, nine parameters & 91 / 87 / 84 & 91 / 86 / 87 & 88 / 88 / 85 & 38 / 57 / 66 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Identified Parameters}
+The final parameters are in Table~\ref{tab:params}. The Coulomb friction is $R_m \tilde\tau_{c\pm}/V_s = 7.4$ and $7.3\,\%$ duty (the compensation of section~\ref{sec:full}) and the breakaway 13 and 14\,\%. The back-EMF damping $K_b/R_m = 0.141\,\mathrm{A\,s/rad}$ is almost nine times the mechanical $\tilde B_{eq}$, so the motor sets the arm damping.
+
+\begin{table}[htbp]
+\centering
+\caption{Identified parameters of the final model. The uncertainty is the approximate relative standard error of the least-squares fit; the parameters marked $^*$ were refined by simulation error, and their least-squares values are given in the last column.}
+\label{tab:params}
+\small
+\begin{tabular}{@{}llllll@{}}
+\toprule
+Parameter & Value & Unit & Uncertainty & Description & Least squares \\
+\midrule
+$R_m$ & 3.425 & $\Omega$ & 0.4\,\% & armature resistance (incl. driver) & \\
+$K_b$ & 0.4814 & V\,s/rad & 0.3\,\% & back-EMF constant (arm shaft) & \\
+$\tilde J_a$ & $5.634\times10^{-3}$ & A\,s$^2$/rad & 0.4\,\% & arm-side inertia & \\
+$\tilde J_p$ & $1.853\times10^{-4}$ & A\,s$^2$/rad & 9\,\% & pendulum inertia about its pivot & \\
+$\tilde h^*$ & $2.012\times10^{-4}$ & A\,s$^2$/rad & 8\,\% & inertial coupling & $1.804\times10^{-4}$ \\
+$\tilde G$ & $2.899\times10^{-2}$ & A & 9\,\% & gravity torque coefficient & \\
+$\tilde B_{eq}$ & $1.612\times10^{-2}$ & A\,s/rad & 7\,\% & arm viscous friction & \\
+$\tilde b_1^*$ & $1.208\times10^{-4}$ & A\,s/rad & 11\,\% & pendulum viscous friction & $1.095\times10^{-4}$ \\
+$\tilde\tau_{c+}$ & 0.2581 & A & 1.3\,\% & arm Coulomb friction, $\dot\theta_0>0$ & \\
+$\tilde\tau_{c-}$ & 0.2569 & A & 1.3\,\% & arm Coulomb friction, $\dot\theta_0<0$ & \\
+$\tilde\tau_p^*$ & $6.38\times10^{-4}$ & A & 8\,\% & pendulum joint dry friction & $5.05\times10^{-4}$ \\
+$\tilde\tau_{s+}$ & 0.4554 & A & & arm breakaway friction, $+$ & \\
+$\tilde\tau_{s-}$ & 0.4905 & A & & arm breakaway friction, $-$ & \\
+\midrule
+$\La$ & 6.81 & cm & & arm length, equation~\ref{eq:Larm} & 6.10 \\
+$t_d$ & 7 & ms & & pendulum timing correction & \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Limitations}
+\begin{enumerate}
+  \item The torque scale is not identified, so the torque constant, gearbox efficiency and inertias in $\mathrm{kg\,m^2}$ are not available; the model is complete in current and voltage.
+  \item The friction is a straight line (Coulomb plus viscous), valid up to about 5\,rad/s and too high above. The breakaway was measured at one arm position, while it varies with rotor position (the shaft crept through the play at 11.7 to 12.8\,\%).
+  \item The open-loop arm angle drifts over long runs (Table~\ref{tab:validation}).
+  \item Gearbox play (below $2^\circ$ by hand) and the inductance are not modeled, so the four-state model holds only while the closed-loop poles stay well below the electrical pole.
+  \item Swings near horizontal (Validation 2 reached $86^\circ$) are reproduced less well.
+\end{enumerate}
+
+%======================================================================
+\section{Identified State-Space Models}
+\label{sec:ssmodels}
+%======================================================================
+Substituting the parameters of Table~\ref{tab:params} into equations~\ref{eq:beta} to~\ref{eq:outputs} gives the numerical linear models, which are the starting point for the controller design. The nonlinear model used for simulation follows in section~\ref{sec:nlmodel}. The angles are in radians, the voltage in volts, the duty cycle as a fraction $d \in [-1, 1]$ and the current in amperes.
+
+\subsection{Upright Equilibrium}
+With $\mathbf{x} = \begin{bmatrix} \theta_0 & \theta_1 & \dot\theta_0 & \dot\theta_1 \end{bmatrix}^T$,
+\begin{equation}
+\boxed{
+\begin{aligned}
+  \dot{\mathbf{x}} &= A_4 \mathbf{x} + B_4 V, &
+  A_4 &= \begin{bmatrix}
+  0 & 0 & 1 & 0\\
+  0 & 0 & 0 & 1\\
+  0 & -5.812 & -28.92 & 0.0242\\
+  0 & 162.7 & 31.41 & -0.678
+  \end{bmatrix}, &
+  B_4 &= \begin{bmatrix} 0 \\ 0 \\ 53.90 \\ -58.53 \end{bmatrix},\\[4pt]
+  \mathbf{y} &= C\mathbf{x} + D V, &
+  C &= \begin{bmatrix} 1 & 0 & 0 & 0 \\ 0 & 1 & 0 & 0 \\ 0 & 0 & -0.1405 & 0 \end{bmatrix}, &
+  D &= \begin{bmatrix} 0 \\ 0 \\ 0.2919 \end{bmatrix}.
+\end{aligned}
+}
+\label{eq:ss_up_num}
+\end{equation}
+With the duty cycle as input, $B_d = V_s B_4 = \begin{bmatrix} 0 & 0 & 646.8 & -702.4 \end{bmatrix}^T$ and $D_d = \begin{bmatrix} 0 & 0 & 3.503 \end{bmatrix}^T$.
+
+The transfer functions from the voltage to the two angles are
+\begin{equation}
+  \frac{\Theta_0(s)}{V(s)} = \frac{53.90\,(s + 12.84)(s - 12.19)}{s\,(s - 12.26)(s + 12.63)(s + 29.23)}, \qquad
+  \frac{\Theta_1(s)}{V(s)} = \frac{-58.53\, s}{(s - 12.26)(s + 12.63)(s + 29.23)} ,
+  \label{eq:tf_up}
+\end{equation}
+where the common factor $s$ of $\Theta_1/V$ has been cancelled. This can be intuitively understood since a constant voltage drives the arm at a constant speed, which leaves the pendulum angle unchanged in steady state.
+
+\subsection{Hanging Equilibrium}
+With $\mathbf{x} = \begin{bmatrix} \theta_0 & \varphi & \dot\theta_0 & \dot\varphi \end{bmatrix}^T$ and the same $C$ and $D$,
+\begin{equation}
+\boxed{
+  A_h = \begin{bmatrix}
+  0 & 0 & 1 & 0\\
+  0 & 0 & 0 & 1\\
+  0 & -5.812 & -28.92 & -0.0242\\
+  0 & -162.7 & -31.41 & -0.678
+  \end{bmatrix}, \qquad
+  B_h = \begin{bmatrix} 0 \\ 0 \\ 53.90 \\ 58.53 \end{bmatrix}
+}
+\label{eq:ss_hang_num}
+\end{equation}
+and
+\begin{equation}
+  \frac{\Theta_0(s)}{V(s)} = \frac{53.90\,(s^2 + 0.652\, s + 156.4)}{s\,(s + 28.76)(s^2 + 0.844\, s + 157.3)}, \qquad
+  \frac{\Phi(s)}{V(s)} = \frac{58.53\, s}{(s + 28.76)(s^2 + 0.844\, s + 157.3)} .
+  \label{eq:tf_hang}
+\end{equation}
+
+\subsection{Nonlinear Model}
+\label{sec:nlmodel}
+The linear models above are only valid for small deviations from an equilibrium. Since the swing-up, large pendulum swings, the friction band of the arm and the switching of the driver at zero duty all lie outside that range, the nonlinear model is needed for simulation in Simulink and for the digital twin.
+
+This is the model that was simulated in the validation of section~\ref{sec:estimation} (see Table~\ref{tab:validation}). It is obtained by substituting the parameters of Table~\ref{tab:params} into equation~\ref{eq:scaled}, with the inductance neglected (equation~\ref{eq:qs}), the sign functions replaced by the smooth functions of section~\ref{sec:full}, and the breakaway friction of equation~\ref{eq:stick}.
+
+With the state $\mathbf{x} = \begin{bmatrix} \theta_0 & \theta_1 & \dot\theta_0 & \dot\theta_1 \end{bmatrix}^T$, where $\theta_1 = 0$ is upright and $\theta_1 = \pi$ is hanging, and the duty cycle $d$ as input, the armature current is
+\begin{equation}
+  i = \begin{cases} \dfrac{12\, d - 0.4814\, \dot\theta_0}{3.425} & d \neq 0 \\[6pt] 0 & d = 0 \end{cases}
+  \label{eq:nl_current}
+\end{equation}
+where $12\,d$ is the armature voltage $V$ in volts. While the arm slips, its friction torque is
+\begin{equation}
+  \tilde\tau_c(\dot\theta_0) = \begin{cases} 0.2581 \tanh\left(\dot\theta_0 / 0.1\right) & \dot\theta_0 > 0 \\ 0.2569 \tanh\left(\dot\theta_0 / 0.1\right) & \dot\theta_0 \le 0 \end{cases}
+  \label{eq:nl_friction}
+\end{equation}
+in amperes, with $\dot\theta_0$ in rad/s. While $|\dot\theta_0| < 0.05\,\mathrm{rad/s}$, the friction instead holds the arm (it takes the value that makes $\ddot\theta_0 = -\dot\theta_0 / 0.002\,\mathrm{s}$, bringing the arm to rest), as long as that value stays between $-0.4905$ and $0.4554\,\mathrm{A}$ (equation~\ref{eq:stick}).
+
+By collecting all terms that do not contain an acceleration on the right-hand side of equation~\ref{eq:scaled}, the two mechanical equations become
+\begin{equation}
+\begin{aligned}
+  f_0 = {}& i - 0.01612\,\dot\theta_0 - \tilde\tau_c(\dot\theta_0)\\
+  & - 3.706\times10^{-4} \sin\theta_1 \cos\theta_1\, \dot\theta_0 \dot\theta_1 + 2.012\times10^{-4} \sin\theta_1\, \dot\theta_1^2 ,\\[2pt]
+  f_1 = {}& 1.853\times10^{-4} \sin\theta_1 \cos\theta_1\, \dot\theta_0^2 - 1.208\times10^{-4}\, \dot\theta_1\\
+  & - 6.38\times10^{-4} \tanh\left(\dot\theta_1 / 0.05\right) + 0.02899 \sin\theta_1 ,
+\end{aligned}
+\label{eq:nl_f}
+\end{equation}
+so that
+\begin{equation}
+  \begin{bmatrix} 5.634\times10^{-3} + 1.853\times10^{-4} \sin^2\theta_1 & 2.012\times10^{-4} \cos\theta_1 \\ 2.012\times10^{-4} \cos\theta_1 & 1.853\times10^{-4} \end{bmatrix}
+  \begin{bmatrix} \ddot\theta_0 \\ \ddot\theta_1 \end{bmatrix}
+  = \begin{bmatrix} f_0 \\ f_1 \end{bmatrix}.
+  \label{eq:nl_mass}
+\end{equation}
+The determinant of this mass matrix is
+\begin{equation}
+  \delta(\theta_1) = 1.0441\times10^{-6} + 3.434\times10^{-8} \sin^2\theta_1 - 4.049\times10^{-8} \cos^2\theta_1 \ \ge\ 1.0036\times10^{-6} ,
+\end{equation}
+which is positive for every pendulum angle, so the mass matrix can always be inverted. Inverting it gives the nonlinear state equations:
+\begin{equation}
+\therefore\;\boxed{
+\begin{aligned}
+  \dot x_1 &= \dot\theta_0, \qquad \dot x_2 = \dot\theta_1,\\
+  \dot x_3 &= \frac{1.853\times10^{-4}\, f_0 - 2.012\times10^{-4} \cos\theta_1\, f_1}{\delta(\theta_1)},\\
+  \dot x_4 &= \frac{-2.012\times10^{-4} \cos\theta_1\, f_0 + \left(5.634\times10^{-3} + 1.853\times10^{-4} \sin^2\theta_1\right) f_1}{\delta(\theta_1)}
+\end{aligned}
+}
+\label{eq:nl_num}
+\end{equation}
+with the outputs $\theta_0$, $\theta_1$ and $i$ (equation~\ref{eq:nl_current}).
+
+Linearizing equation~\ref{eq:nl_num} about $\theta_1 = 0$ or $\theta_1 = \pi$, with the friction left out, gives back the matrices of equations~\ref{eq:ss_up_num} and~\ref{eq:ss_hang_num}, which confirms that the two forms are consistent.
+
+In Simulink, equation~\ref{eq:nl_num} can be implemented with a MATLAB Function block that evaluates the state derivative and the current, followed by an integrator for the four states, with the initial condition $\mathbf{x}(0) = \begin{bmatrix} 0 & \pi & 0 & 0 \end{bmatrix}^T$ for a pendulum hanging at rest. The validation simulations used a fourth-order Runge--Kutta method with a step of 2\,ms, so a fixed step of 2\,ms or smaller (or a variable-step solver) should be used to reproduce them.
+
+%======================================================================
+\section{Stability Analysis}
+\label{sec:stability}
+%======================================================================
+To decide whether our system needs feedback to stay at an equilibrium, its open-loop stability is checked through the eigenvalues of the system matrix, which are the poles of the linear model.
+
+An equilibrium is asymptotically stable if every eigenvalue of $A$ has a negative real part, and unstable if at least one eigenvalue has a positive real part. The eigenvalues are the roots of the characteristic equation
+\begin{equation}
+  \det\left(sI - A\right) = 0 .
+\end{equation}
+
+\subsection{Upright Equilibrium}
+For $A_4$ of equation~\ref{eq:ss_up_num}, the characteristic equation is
+\begin{equation}
+  s^4 + 29.60\, s^3 - 143.9\, s^2 - 4525\, s = s\,(s - 12.26)(s + 12.63)(s + 29.23) = 0 .
+  \label{eq:char_up}
+\end{equation}
+Since two coefficients of the characteristic polynomial are negative, the Routh--Hurwitz criterion already shows that at least one root lies in the right half-plane, and the factorization confirms it. The four poles are interpreted in Table~\ref{tab:poles_up}.
+
+\begin{table}[htbp]
+\centering
+\caption{Poles of the upright model.}
+\label{tab:poles_up}
+\small
+\begin{tabular}{@{}lll@{}}
+\toprule
+Pole [rad/s] & Time constant & Meaning \\
+\midrule
+$+12.26$ & 81.6\,ms (growth) & the pendulum falls; a deviation grows by a factor $e$ every 82\,ms \\
+$0$ & -- & arm angle; no restoring torque acts on it (neutrally stable) \\
+$-12.63$ & 79.2\,ms & stable mirror of the falling mode \\
+$-29.23$ & 34.2\,ms & arm motion damped by the back-EMF and friction \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Since the pole at \textbf{\boldmath$+12.26\,\mathrm{rad/s}$} lies in the right half-plane, the upright equilibrium is unstable in open loop, as expected for an inverted pendulum, and it must be stabilized by feedback.
+
+For comparison, an inverted pendulum on a fixed arm would have its poles at $\pm\sqrt{\tilde G/\tilde J_p} = \pm 12.51\,\mathrm{rad/s}$, the same magnitude as the measured natural frequency of the hanging pendulum. The free arm moves the unstable pole slightly to $12.26\,\mathrm{rad/s}$ through the inertial coupling and the damping, which agrees with what we would expect from equation~\ref{eq:lin}.
+
+This pole sets the minimum speed of any stabilizing controller, since the closed loop must react considerably faster than the 82\,ms time constant of the fall.
+
+The controllability matrix $\begin{bmatrix} B_4 & A_4 B_4 & A_4^2 B_4 & A_4^3 B_4 \end{bmatrix}$ has full rank (4), so all four poles can be placed by state feedback. The observability matrix built from the two encoder outputs $\theta_0$ and $\theta_1$ alone also has full rank (4), so the velocities can be estimated by an observer.
+
+Furthermore, $\Theta_0/V$ in equation~\ref{eq:tf_up} has a zero at $s = +12.19\,\mathrm{rad/s}$ in the right half-plane. This non-minimum-phase zero limits the bandwidth that can be achieved by a loop closed on the arm angle alone.
+
+Moreover, the two zeros of $\Theta_0/V$ ($+12.19$ and $-12.84\,\mathrm{rad/s}$) lie close to the two pendulum poles ($+12.26$ and $-12.63\,\mathrm{rad/s}$), as can be seen in Figure~\ref{fig:pz}. This near cancellation means that the falling mode of the pendulum is barely visible in the arm angle, so a stabilizing controller has to feed back the pendulum angle measured by the AS5600 and cannot rely on the arm encoder alone.
+
+\subsection{Hanging Equilibrium}
+For $A_h$ of equation~\ref{eq:ss_hang_num},
+\begin{equation}
+  s^4 + 29.60\, s^3 + 181.6\, s^2 + 4525\, s = s\,(s + 28.76)(s^2 + 0.844\, s + 157.3) = 0 ,
+  \label{eq:char_hang}
+\end{equation}
+with poles at $0$, $-28.76$ and $-0.422 \pm 12.54j\,\mathrm{rad/s}$.
+
+The complex pair is the pendulum swing, with a natural frequency of $\sqrt{157.3} = 12.54\,\mathrm{rad/s}$ (2.00\,Hz) and a damping ratio of $0.422/12.54 = 0.034$. The frequency agrees with the free swing of section~\ref{sec:swingresults} (12.51\,rad/s) within 0.3\,\%, which is a good indication of the consistency of the identified parameters.
+
+The damping is higher than the free-swing value of 0.024, because the swinging pendulum now also moves the free arm, whose motion is damped by the back-EMF.
+
+All poles except the arm-angle pole at the origin lie in the left half-plane, so the hanging equilibrium is stable in the sense that any pendulum swing decays, while the arm can come to rest at any angle. The pole-zero maps of both equilibria are shown in Figure~\ref{fig:pz}.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.8\textwidth]{figures/fig_pz.pdf}
+\caption{Poles of the identified system matrices and zeros of $\Theta_0(s)/V(s)$ for the upright and hanging equilibria. In both cases two zeros lie next to the poles of the pendulum mode.}
+\label{fig:pz}
+\end{figure}
+
+\subsection{Validity of the Reduced Model}
+The linear models leave out the friction terms, so they describe motions in which the arm keeps moving. Inside the friction band of about 7\,\% duty the arm sticks, which a linear model cannot represent and which a controller can compensate as previously described in section~\ref{sec:full}.
+
+The models also neglect the inductance. With an electrical time constant of the order of a millisecond (see section~\ref{sec:estmodels}), the neglected electrical pole lies near $-1000\,\mathrm{rad/s}$, more than thirty times faster than the fastest mechanical pole of $-29.2\,\mathrm{rad/s}$.
+
+Thus, the four-state models of section~\ref{sec:ssmodels} are suitable for controller design as long as the closed-loop poles remain well below this value.
+
+
+%======================================================================
+\section{Re-identification}
+\label{sec:reid}
+%======================================================================
+After the rig was moved, the onboard controller (firmware 1.9 to 1.11) balanced the pendulum only in a saturated 9 to 11\,Hz oscillation: the duty sat at its $\pm 50\,\%$ limit about half the time at 1.6\,A rms. The first question was whether the model of section~\ref{sec:estimation} still described the rig. The model identified here replaces Table~\ref{tab:params} for controller design; the old one remains the reference for sections~\ref{sec:estimation} to~\ref{sec:stability}.
+
+\subsection{Measurement Suite}
+\label{sec:reid_suite}
+The runs of 2026-11-20 (\nolinkurl{data/runs/20261120_*}, recorded with \nolinkurl{rig_suite*.py}) are: passive (references, 30\,s noise, free swings with the arm locked, arm moved by hand); open loop with the pendulum hanging (6\,Hz sines of 18 and 35\,\%, a 1\,Hz sine of 18\,\%, a 1.5 to 15\,Hz chirp at 25\,\%, breakaway pulses of 3 to 16\,\% at three arm positions, repeats of the earlier fit and validation runs); and closed loop (swing-up and LQR, 15\,s each). Every powered sequence was simulated and checked by the firmware first. The sensors were unchanged: the pendulum noise was $0.019^\circ$ and the filtered current 0.026\,A. The free-swing period was 0.5063\,s against 0.5048\,s for the old model (0.3\,\%), so $\tilde J_p/\tilde G$ is unchanged.
+
+\subsection{Findings}
+\label{sec:reid_findings}
+\begin{enumerate}
+  \item \emph{The old model no longer fits.} On the repeat of the first validation run it gave 65.5\,\% (arm angle), 52.6\,\% (pendulum angle), 76.1\,\% (arm speed) and 71.5\,\% (current), against 89, 90, 92 and 88\,\% originally.
+  \item \emph{The arm breakaway friction has halved.} The arm started at 5 to 7.5\,\% duty in both directions (Table~\ref{tab:reid_breakaway}), against 13 and 14\,\% on 2026-11-07. The new breakaway is \textbf{6\,\%}.
+  \item \emph{The supply is unchanged.} On pulses that did not move the arm the current is $d\,V_s/\tilde R_m$; the measured stall currents were 1.09 times the prediction, and the sensor offset was the same on 11-15 and 11-20 ($+0.01$\,A). The change is in the rig itself.
+  \item \emph{The pendulum reading lags the arm encoder by 9 to 15\,ms.} The lag was found by shifting the measured pendulum angle for the best fit of the pendulum equation driven by the measured arm motion. It was 10.2, 12.7 and 11.1\,ms on the balance runs of 11-19, and on 11-20 \textbf{14.7\,ms} for the small 6\,Hz sine (arm $\pm 7^\circ$) and \textbf{9.1\,ms} for the large one ($\pm 32^\circ$); a frequency-domain comparison gave 10 to 12\,ms with coherence near one. The samples were only 0.4 to 0.8\,ms old at the controller. A sensor delay would not depend on motion size, so the cause is the shaft coupling: the encoder is on the motor shaft and the arm follows after the play and flex are taken up. A two-mass coupling model (play $1.1^\circ$, resonance 27.5\,Hz) cut the fit error by 31\,\% but predicted the runs outside the fit worse than the rigid model (25.7\,\% against 46.4\,\%), so it was not adopted; the design uses an effective lag (section~\ref{sec:cu}).
+\end{enumerate}
+
+\begin{table}[htbp]
+\centering
+\caption{Breakaway pulses of 2026-11-20 (0.25\,s each, alternating, 0.5\,\% steps): lowest duty that moved the arm, and the duty from which every pulse moved it.}
+\label{tab:reid_breakaway}
+\small
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+Arm position & $+$, first move & $+$, always & $-$, first move & $-$, always \\
+\midrule
+$+2^\circ$ & 6.0\,\% & 7.5\,\% & 6.0\,\% & 7.0\,\% \\
+$-24^\circ$ & 5.0\,\% & 5.0\,\% & 5.0\,\% & 7.5\,\% \\
+$+31^\circ$ & 6.5\,\% & 6.5\,\% & 6.0\,\% & 6.0\,\% \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Identification}
+\label{sec:reid_ident}
+The chain of section~\ref{sec:estimation} was rerun (\nolinkurl{reidentify.py}); on the old recordings it reproduced the eleven parameters of Table~\ref{tab:params} to round-off. Variants were compared on the three validation runs (Table~\ref{tab:reid_variants}). Simulation-error refinement of the arm removed the drift of the open-loop arm angle, the best pendulum timing was now 10\,ms instead of 7\,ms, and leaving out the 15\,\% run helped slightly. Variant~E (fits on the 25, 20 and 30\,\% repeats) is the new model (Table~\ref{tab:reid_params}).
+
+\begin{table}[htbp]
+\centering
+\caption{Identification variants on the 2026-11-20 recordings: mean open-loop fit over the three validation runs.}
+\label{tab:reid_variants}
+\small
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+Variant & Arm angle & Pendulum & Arm speed & Current & Mean \\
+\midrule
+A: chain of section~\ref{sec:estimation} (refine $\tilde h$, $\tilde b_1$, $\tilde\tau_p$), 7\,ms & $-163.0$ & 79.1 & 88.0 & 71.7 & 18.9 \\
+B: as A, timing correction 10\,ms & $-162.6$ & 78.4 & 87.9 & 71.7 & 18.9 \\
+C: also refine $\tilde J_a$, $\tilde B_{eq}$, $\tilde\tau_{c\pm}$, 7\,ms & 58.8 & 78.9 & 89.9 & 71.9 & 74.9 \\
+D: as C, timing correction 10\,ms & 59.6 & 79.0 & 90.0 & 72.0 & 75.2 \\
+\textbf{E: as D, without the 15\,\% fit run} & \textbf{62.6} & \textbf{78.8} & \textbf{90.0} & \textbf{72.0} & \textbf{75.9} \\
+F: as D, also refine $\tilde G$, $\tilde J_p$ & 59.4 & 78.4 & 90.0 & 72.0 & 74.9 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+
+\begin{table}[htbp]
+\centering
+\caption{Model of 2026-11-20 (variant E) against the model of Table~\ref{tab:params}. Torque-like parameters are divided by $K_\tau$.}
+\label{tab:reid_params}
+\small
+\begin{tabular}{@{}lllll@{}}
+\toprule
+Parameter & 2026-11-15 & 2026-11-20 & Uncertainty & Unit \\
+\midrule
+$R_m$ & 3.425 & 2.692 & 0.3\,\% & $\Omega$ \\
+$K_b$ & 0.4814 & 0.4427 & 0.2\,\% & V\,s/rad \\
+$\tilde J_a$ & $5.634\times10^{-3}$ & $5.488\times10^{-3}$ & 0.3\,\% & A\,s$^2$/rad \\
+$\tilde J_p$ & $1.853\times10^{-4}$ & $2.801\times10^{-4}$ & 3.8\,\% & A\,s$^2$/rad \\
+$\tilde h$ & $2.012\times10^{-4}$ & $3.112\times10^{-4}$ & 3.7\,\% & A\,s$^2$/rad \\
+$\tilde G$ & $2.899\times10^{-2}$ & $4.378\times10^{-2}$ & 3.8\,\% & A \\
+$\tilde B_{eq}$ & $1.612\times10^{-2}$ & $5.422\times10^{-3}$ & 11.7\,\% & A\,s/rad \\
+$\tilde b_1$ & $1.208\times10^{-4}$ & $2.737\times10^{-4}$ & 4.4\,\% & A\,s/rad \\
+$\tilde\tau_{c+}$ & 0.2581 & 0.2798 & 1.0\,\% & A \\
+$\tilde\tau_{c-}$ & 0.2569 & 0.2784 & 1.0\,\% & A \\
+$\tilde\tau_p$ & $6.38\times10^{-4}$ & $3.15\times10^{-4}$ & 19\,\% & A \\
+$\tilde\tau_{s\pm}$ & 0.4554 / 0.4905 & 0.2675 / 0.2675 & & A \\
+\midrule
+$\La$ & 6.81 & 6.97 & & cm \\
+$t_d$ & 7 & 10 & & ms \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The sliding friction is now 6.3 and 6.2\,\% duty and the breakaway 6.0\,\%. $\tilde J_p/\tilde G$ is unchanged, while $\tilde G$, $\tilde J_p$, $\tilde h$ rose together by 51 to 55\,\% and $R_m$, $K_b$ fell by 21 and 8\,\%. The torque scale is not identified, so a heavier pendulum cannot be told from a change in the motor circuit; design needs only the lumped parameters. The upright poles are $+12.13$, $0$, $-12.71$, $-33.50\,\mathrm{rad/s}$ (before: $+12.26$, $0$, $-12.63$, $-29.23$) and the hanging mode is $-0.636 \pm 12.53j\,\mathrm{rad/s}$. Table~\ref{tab:reid_validation}: the new model predicts the pendulum and arm speed much better. The current fit stays near 72\,\% with both, since current and encoder are on the motor side, which moves partly on its own inside the play. The model is in \nolinkurl{furuta_params_20261120.m} and is selected by \texttt{harness\_config(\ldots, 'Model', '20261120')}.
+
+\begin{table}[htbp]
+\centering
+\caption{Validation on the three validation runs of 2026-11-20: mean open-loop fit.}
+\label{tab:reid_validation}
+\small
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+Model & Arm angle & Pendulum angle & Arm speed & Current \\
+\midrule
+2026-11-15 (Table~\ref{tab:params}) & 54.7\,\% & 45.3\,\% & 76.0\,\% & 71.4\,\% \\
+2026-11-20 (Table~\ref{tab:reid_params}) & 62.6\,\% & 78.8\,\% & 90.1\,\% & 72.0\,\% \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Open-Loop Validation}
+\label{sec:reid_val}
+Each open-loop run of the suite was simulated from its measured state at 0.5\,s with the recorded duty and a 10\,ms pendulum correction, and compared with the filtered measurements (\nolinkurl{make_validation_figures.py}, fits in \nolinkurl{val_fits.csv}). The free swing gave $\tilde J_p/\tilde G$, $\tilde b_1/\tilde G$ and $\tilde\tau_p/\tilde G$; the square-wave runs Fit A, B, C gave the rest; the 6\,\% breakaway came from three recordings; Fit~D was left out. Validation runs 1 to 3 also selected variant~E, so they are a selection set. The sines, chirp, Fit~D and the high breakaway run were never used.
+
+\subsubsection{Free Swing}
+With the free-swing parameters the model fits the two releases (first peaks $53^\circ$, $48^\circ$) to 97.9 and 97.7\,\% over 5\,s (Figure~\ref{fig:val_swing}). The period is 0.5064\,s below $20^\circ$ and 0.527\,s at $50^\circ$, as the $\sin\theta_1$ of the model predicts. The final model uses a higher $\tilde b_1/\tilde G$ ($6.25\times10^{-3}\,\mathrm{s}$, $\zeta = 0.039$ instead of 0.014) and a lower $\tilde\tau_p/\tilde G$ ($0.41^\circ$ instead of $1.04^\circ$), which fit the driven runs but make the free swing fit only 80.1 and 83.0\,\%, because it decays too fast. The pendulum is damped more strongly while the arm moves.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.78\textwidth]{fig_val_freeswing.pdf}
+\caption{Free swing of 2026-11-20 (arm locked, motor off). Top: the measured pendulum angle from hanging, and the simulations with the free-swing identification and with the parameters of the final model; the titles give the fit of each. Bottom: peak amplitude of every half swing in log scale (markers: measured; lines: simulated) with the measured period and the identified frequency and damping.}
+\label{fig:val_swing}
+\end{figure}
+
+\subsubsection{Open-Loop Runs}
+Table~\ref{tab:openloop} gives all fits. The means over validation runs 1 to 3 are 62.6, 78.8, 90.1 and 72.0\,\%. On the fit runs the model reaches 82 to 89\,\% (arm angle), 80 to 90\,\% (pendulum), 90 to 92\,\% (arm speed) and 69 to 75\,\% (current), Figure~\ref{fig:val_fit}. The validation runs are almost as good for pendulum and arm speed (67 to 88\,\%, 89 to 91\,\%, Figure~\ref{fig:val_validation}), so the model is not overfitted. Only the arm angle degrades (81\,\% to 47\,\%), from integrated drift: restarting every 2\,s gives 84, 87 and 87\,\%.
+
+\begin{table}[htbp]
+\centering
+\caption{Open-loop runs of 2026-11-20 and the fit (\%) of the model of Table~\ref{tab:reid_params} on each channel. Role: \emph{fit}, used in the identification; \emph{val}, validation (runs 1 to 3 also served to select the variant); \emph{test}, never used. The pendulum fit of the breakaway runs is not meaningful because the pendulum hardly moves (rms error $2$--$3^\circ$).}
+\label{tab:openloop}
+\footnotesize\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}llrlrrrr@{}}
+\toprule
+Run & Input & $T$ [s] & Role & Arm angle & Pend. angle & Arm speed & Current \\
+\midrule
+Fit A & square 25\,\%, 1--4.5\,Hz & 18.3 & fit & 88.6 & 87.9 & 92.1 & 72.2 \\
+Fit B & square 20\,\%, 1.8--2.7\,Hz & 14.1 & fit & 82.2 & 89.6 & 89.5 & 69.1 \\
+Fit C & square 30\,\%, 1--4.2\,Hz & 14.0 & fit & 86.4 & 79.5 & 92.0 & 75.3 \\
+Fit D & square 15\,\%, 0.8--6\,Hz & 14.3 & test & 5.0 & 81.8 & 86.4 & 66.4 \\
+Validation 1 & square 22\,\%, 1.1--4\,Hz & 10.5 & val & 81.1 & 87.5 & 90.9 & 69.4 \\
+Validation 2 & square 28\,\%, 1.3--5\,Hz & 17.7 & val & 59.9 & 81.6 & 90.1 & 74.0 \\
+Validation 3 & square 24\,\%, 0.9--4.2\,Hz & 18.5 & val & 46.8 & 67.2 & 89.1 & 72.7 \\
+Sine 6\,Hz small & sine 18\,\%, 6\,Hz & 9.9 & test & 39.2 & 46.4 & 87.6 & 74.5 \\
+Sine 6\,Hz large & sine 35\,\%, 6\,Hz & 6.9 & test & 69.6 & 69.6 & 88.7 & 82.6 \\
+Slow sine & sine 18\,\%, 1\,Hz & 9.9 & test & $-10.5$ & 72.6 & 89.4 & 76.8 \\
+Chirp & log chirp 25\,\%, 1.5--15\,Hz & 21.9 & test & $-145.4$ & 91.2 & 87.4 & 82.2 \\
+Breakaway, 10--16\,\% & pulses $\pm$, 0.25\,s & 17.7 & test & $-28.5$ & 68.1 & 86.8 & 71.0 \\
+Breakaway, 3--10\,\%, 1 & pulses $\pm$, 0.25\,s & 23.9 & test$^{a}$ & $-6.2$ & $-91.4$ & 64.3 & 65.7 \\
+Breakaway, 3--10\,\%, 2 & pulses $\pm$, 0.25\,s & 26.6 & test$^{a}$ & $-20.0$ & $-331.7$ & 37.6 & 72.7 \\
+Breakaway, 3--10\,\%, 3 & pulses $\pm$, 0.25\,s & 26.6 & test$^{a}$ & $-38.3$ & $-21.5$ & 61.8 & 64.6 \\
+\bottomrule
+\end{tabular}
+
+\smallskip
+\raggedright\footnotesize $^{a}$ The 6\,\% breakaway duty of the model was read from these three recordings; they were not fitted.
+\end{table}
+
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.8\textwidth]{figures/fig_val_fit.pdf}
+\caption{Fit runs A, B and C: measured and simulated arm angle, pendulum angle from hanging and current. The titles give the fit of the arm angle, the pendulum angle and the current.}
+\label{fig:val_fit}
+\end{figure}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.8\textwidth]{figures/fig_val_validation.pdf}
+\caption{Validation runs 1 to 3: measured and simulated arm angle, pendulum angle and current. The arm angle of runs 2 and 3 drifts away from the measurement after about 5\,s, while the pendulum follows it.}
+\label{fig:val_validation}
+\end{figure}
+
+\subsubsection{Runs Never Used and Breakaway Runs}
+The large 6\,Hz sine ($\pm 10^\circ$) is followed at 70\,\%, the small one ($\pm 5^\circ$) only at 39 and 46\,\%, since play and coupling lag (14.7 against 9.1\,ms) matter most for small motions. In the 1\,Hz sine the simulated arm moves further than the real one. The chirp (Figure~\ref{fig:val_chirp}) is reproduced well in the pendulum (91\,\%) and current (82\,\%); the arm angle drifts $30^\circ$ over 22\,s ($-145$\,\%, 69\,\% with restarts).
+
+Near the 6\,\% breakaway (Figure~\ref{fig:val_breakaway}) the simulated arm slips more often than the real one and the arm angle error accumulates ($-6$ to $-38$\,\%), since the model has one deterministic threshold while the rig's first-move duty (5 to 6.5\,\%) depends on position and the shaft creeps through the play. The current is still 65 to 73\,\%, and the high-range run (10 to 16\,\%) gives 87\,\% arm speed.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.75\textwidth]{figures/fig_val_chirp.pdf}
+\caption{Runs never used in the identification: logarithmic chirp from 1.5 to 15\,Hz at 25\,\% duty, and Fit~D (15\,\% duty), which was left out of the fit.}
+\label{fig:val_chirp}
+\end{figure}
+
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.8\textwidth]{figures/fig_val_breakaway.pdf}
+\caption{Breakaway runs: measured and simulated arm angle, the applied duty cycle and the current for the pulses of 10--16\,\% and for the three recordings of the pulses of 3--10\,\%. The pendulum hardly moves in these runs and is not shown.}
+\label{fig:val_breakaway}
+\end{figure}
+
+\subsubsection{Discussion}
+The model reproduces what matters for stabilization: the free-swing frequency (0.8\,\%), the arm speed (86 to 92\,\%) and the pendulum angle (67 to 91\,\% on large motions). It is limited by:
+\begin{enumerate}
+  \item arm angle drift from friction asymmetry, which feedback does not see;
+  \item a motion-dependent lag of the coupling;
+  \item current spikes at duty reversals timed a few milliseconds off;
+  \item a compromise in pendulum damping between free swing and driven runs.
+\end{enumerate}
+
+\subsection{Consequence for the LQR}
+\label{sec:reid_lqr}
+With the gain of equation~\ref{eq:K_final}, 4\,ms period, 40\,Hz velocity filter and a delay on the pendulum reading, the largest stable lag is 8.5\,ms on the old model and \textbf{6.25\,ms} on the new one, above which the loop is unstable at 11 to 14\,Hz. The measured 9 to 15\,ms exceeds it, so the duty limit holds the loop in a limit cycle. A simulation with 12\,ms lag reproduced the rig: $4.6^\circ$ rms, duty at the limit 56\,\% and 1.54\,A rms against $4.9^\circ$, 49\,\% and 1.62\,A. The controller was therefore redesigned (section~\ref{sec:cu}).
+

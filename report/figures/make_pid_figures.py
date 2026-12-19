@@ -12,7 +12,7 @@ import matplotlib.pyplot as plt
 from scipy.io import loadmat
 
 HERE = Path(__file__).resolve().parent
-NAVY, STEEL, LIGHT, TERRA, GREY, GREEN = '#143C6E', '#43638B', '#4C87AD', '#CC7451', '#888888', '#2d6a3e'
+NAVY, STEEL, LIGHT, TERRA, GREY, GREEN = '#1C1D21', '#6B7480', '#9AA3AD', '#C62828', '#888888', '#0D7480'
 plt.rcParams.update({'font.family': 'serif', 'font.serif': ['CMU Serif', 'Latin Modern Roman', 'Computer Modern Roman', 'DejaVu Serif'],
                      'mathtext.fontset': 'cm', 'font.size': 9, 'axes.labelsize': 9, 'legend.fontsize': 8, 'xtick.labelsize': 8,
                      'ytick.labelsize': 8, 'axes.grid': True, 'grid.color': '#dddddd', 'grid.linewidth': .6,
@@ -69,7 +69,7 @@ for j, lag in enumerate([10, 15]):
         axs[0, j].plot(t, deg(np.asarray(r.th1, float)), ls, color=col, label=lab)
         axs[1, j].plot(t, deg(np.asarray(r.th0, float)), ls, color=col)
         axs[2, j].plot(t, np.asarray(r.u, float), ls, color=col, lw=.8)
-    axs[0, j].axhspan(-3, 3, xmin=4 / 6, color='#e8eef6', zorder=0)
+    axs[0, j].axhspan(-3, 3, xmin=4 / 6, color='#EEF0F2', zorder=0)
     axs[0, j].set_title(f'Pendulum sensor lag {lag} ms', fontsize=8.5)
     axs[2, j].set_xlabel('Time [s]')
 axs[0, 0].set_ylabel(r'$\theta_1$ [deg]'); axs[1, 0].set_ylabel(r'$\theta_0$ [deg]'); axs[2, 0].set_ylabel('Duty cycle')

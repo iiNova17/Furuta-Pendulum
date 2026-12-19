@@ -1,0 +1,1150 @@
+%======================================================================
+\part{Control}
+
+Every controller of this part follows the standard design procedure of the brief~\cite{brief}: the requirements are set from the limits of the rig (duty, current trip, arm travel, sensor lag), the design model is the identified linear model (section~\ref{sec:ssmodels}), the law is designed and its closed-loop poles and margins are checked, it is verified in the nonlinear simulation with realistic sensors and firmware and in physically consistent worst cases, and only then implemented on the hardware, tested, and iterated where the rig disagreed with the simulation. The tools used throughout are Simulink, Stateflow and Simscape Multibody~\cite{mathworks}.
+
+\section{Controller Simulation Harness}
+\label{sec:harness}
+%======================================================================
+Every powered experiment risks a current trip, an arm collision or a damaged pendulum, so controllers were first developed in a Simulink harness whose plant behaves like the rig: the identified model (equation~\ref{eq:nl_num}), the firmware and the sensors. The harness contains no design of its own; it runs standard tests and the same metrics for every controller. Files are in \nolinkurl{matlab/simulink_r2026a}.
+
+\subsection{Structure}
+\label{sec:harness_structure}
+The top level (\texttt{furuta\_harness.slx}, Figure~\ref{fig:harness_top}) is a loop of two blocks. The Controller receives $\mathbf{y} = \begin{bmatrix} \theta_0 & \theta_1 & i \end{bmatrix}^T$ and the arm reference $r$ and returns the duty $d$, the supervisor mode (0 safety stop, 1 swing-up, 2 stabilize) and debug signals. The Rig returns the measurement and, for logging only, the true state, the applied duty and the fault code.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.68\textwidth]{fig_harness_top.pdf}
+\caption{Top level of the controller harness in Simulink: the controller slot (left) and the rig (right), which is a variant subsystem with a simulated and a hardware-in-the-loop implementation.}
+\label{fig:harness_top}
+\end{figure}
+
+The Rig is a variant subsystem: the Simulation variant is the model below; the Hardware variant (\nolinkurl{lib/FurutaHilBridge.m}) exchanges the measurement and the duty over UDP with the bridge of section~\ref{sec:app_hil}, so the same controller and Stateflow supervisor run against the real rig. Each step waits for the next reading of the rig, so the clock of the ESP32 paces the loop. On 19 December 2026 it ran the energy swing-up with the LQR on the rig: the pendulum was caught after 4.6\,s and balanced to the end of the run, with a duty sent every 4.0\,ms (99th percentile 4.7\,ms). All simulation results of sections~\ref{sec:lqr} to~\ref{sec:ctrl_compare} come from the Simulation variant. Three nested rates are used: the controller period $T_s = 4\,\mathrm{ms}$ (section~\ref{sec:lqr_disc}), the firmware and sensor period of 1\,ms, and a plant step of 0.5\,ms (fourth-order Runge--Kutta). \texttt{harness\_config.m} checks that each is an integer multiple of the next.
+
+\subsection{Two Ways to Run the Controller}
+\label{sec:harness_modes}
+A controller designed in the harness can run on the rig in two places (Figure~\ref{fig:modes}, Table~\ref{tab:modes}). In both, the firmware keeps the duty and slew limits, the arm travel trip, the overcurrent trip and the 300\,ms heartbeat.
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[
+  box/.style={draw=ink, thick, rounded corners=2pt, fill=paper, align=center, font=\small, minimum height=1.2cm, text width=3.3cm},
+  ctl/.style={box, fill=silverlt},
+  arr/.style={-{Stealth}, thick, color=ink},
+  lab/.style={font=\small\sffamily\bfseries, anchor=west},
+  node distance=0.7cm]
+  \node[lab] at (-1.9, 1.2) {(a) Hardware in the loop};
+  \node[ctl] (pc1) {Computer: Simulink\\estimator, laws,\\Stateflow};
+  \node[box, right=2.7cm of pc1] (fw1) {ESP32 firmware\\sensors, safety,\\PWM};
+  \node[box, right=of fw1] (rig1) {Motor, arm\\and pendulum};
+  \draw[arr] ([yshift=3mm]pc1.east) -- node[above, font=\scriptsize] {duty, every 4\,ms} ([yshift=3mm]fw1.west);
+  \draw[arr] ([yshift=-3mm]fw1.west) -- node[below, font=\scriptsize] {$\theta_0,\ \theta_1,\ i$} ([yshift=-3mm]pc1.east);
+  \draw[arr] ([yshift=3mm]fw1.east) -- ([yshift=3mm]rig1.west);
+  \draw[arr] ([yshift=-3mm]rig1.west) -- ([yshift=-3mm]fw1.east);
+  \node[lab] at (-1.9, -1.85) {(b) Onboard};
+  \node[box, below=1.85cm of pc1] (pc2) {Computer, GUI\\commands, knobs,\\digital twin};
+  \node[ctl, right=2.7cm of pc2] (fw2) {ESP32 firmware\\estimator, laws,\\supervisor, safety};
+  \node[box, right=of fw2] (rig2) {Motor, arm\\and pendulum};
+  \draw[arr] ([yshift=3mm]pc2.east) -- node[above, font=\scriptsize] {start, stop, knobs} ([yshift=3mm]fw2.west);
+  \draw[arr] ([yshift=-3mm]fw2.west) -- node[below, font=\scriptsize] {telemetry} ([yshift=-3mm]pc2.east);
+  \draw[arr] ([yshift=3mm]fw2.east) -- ([yshift=3mm]rig2.west);
+  \draw[arr] ([yshift=-3mm]rig2.west) -- ([yshift=-3mm]fw2.east);
+\end{tikzpicture}
+\caption{The two ways to run the controller on the rig. The shaded block runs the controller: (a) Simulink on the computer, closing the loop over USB; (b) the ESP32 itself, with the computer only sending commands and showing the telemetry.}
+\label{fig:modes}
+\end{figure}
+
+\subsubsection{Hardware in the Loop}
+The controller, including its Stateflow supervisor, runs in Simulink on the computer with the Hardware variant; every 4\,ms the firmware streams the measurements and Simulink returns the duty, which the firmware applies through its safety path. The same files are used as in the harness and the project brief requires this mode, but the USB link is inside the loop and adds delay (the one-extra-period worst cases of sections~\ref{sec:lqr_corners} and~\ref{sec:su_corners} represent it).
+
+\subsubsection{Onboard}
+The estimator, the law and the supervisor run on the ESP32 every fourth tick of the 1\,kHz loop (1 or 2 ticks selectable). The computer only sends commands, keeps the heartbeat and receives telemetry, whose spare byte carries the supervisor state. No USB link is in the loop, so the timing is the nominal one of the designs. A call takes 143\,$\mu$s on average and 352\,$\mu$s at most; the pendulum reading is 0.45\,ms old at use, and no overrun was recorded.
+
+\begin{table}[htbp]
+\centering
+\caption{Comparison of the two ways to run the controller on the rig.}
+\label{tab:modes}
+\small
+\begin{tabular}{@{}lll@{}}
+\toprule
+ & Hardware in the loop & Onboard \\
+\midrule
+Controller runs in & Simulink on the computer & ESP32 firmware (C++) \\
+Inside the loop & USB link, both directions & nothing \\
+Loop timing & 4\,ms plus the USB delay & 4\,ms (2 or 1\,ms selectable) \\
+Computer & runs the controller & commands, knobs, telemetry, twin \\
+Changing a law & edit the Simulink file & re-export and flash the firmware \\
+Status & used on the rig (19 December 2026) & firmware 1.18, used on the rig \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Both copies must give the same duty, so \texttt{export\_onboard.m} writes every number (gains, swing-up knobs, guards, estimator, plant constants) from \texttt{ctrl\_hybrid\_design.m} into a firmware header, and records the angles and duty of a swing-up test (3751 periods) and a push test (1501) that \nolinkurl{native_onboard.cpp} replays through the C++ controller. The duty differed by at most $7\times10^{-15}$ with identical supervisor states. Two additions came from the first rig runs and are in the design file and header: the breakaway feedforward of the swing-up (section~\ref{sec:su_law}) and the breakaway part of the LQR friction compensation (section~\ref{sec:lqr_fric}). Before a run the firmware requires the arming conditions of the experiments plus encoder scale, pendulum-down reference, a fresh pendulum reading and the model signs ($+1$ arm, $-1$ pendulum), since a flipped sign would push the pendulum the wrong way. It stops the motor if the pendulum reading is older than 20\,ms, on SafeStop and at the run length. A balance-only option skips the swing-up so a stabilizer can be tested by releasing the pendulum near upright by hand.
+
+\subsection{The Simulated Rig}
+\label{sec:harness_rig}
+The Simulation variant has four groups (Figure~\ref{fig:harness_rig}):
+\begin{enumerate}
+  \item \emph{Link}: a command delay and a measurement delay, each a whole number of controller periods. Both are zero nominally; one extra command period is a worst case.
+  \item \emph{Firmware}: \texttt{FirmwareActuator} (\nolinkurl{engine.h}) every millisecond: clip to $\pm 0.5$, slew limit of 100 per second, one period of standby at each sign reversal, 10-bit PWM, and a permanent stop if $|\theta_0| > 129.9^\circ$ (540 counts) or the filtered current stays above 1.5\,A for 10\,ms.
+  \item \emph{Plant}: equation~\ref{eq:nl_num} as a Simscape Multibody model (section~\ref{sec:harness_plant}), with an optional disturbance torque on each joint for the push test.
+  \item \emph{Sensors}: \texttt{FurutaSensors}: arm angle in 1496 counts/rev, pendulum angle in 12 bits read every 2\,ms with the lag of the selected model (7\,ms, section~\ref{sec:processing}; 10\,ms for the model of 2026-11-20), and current with 0.05\,A noise through the 40\,Hz Butterworth filter (Table~\ref{tab:setup}). \texttt{'Mode', 'ideal'} switches these effects off.
+\end{enumerate}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.78\textwidth]{fig_harness_rig.pdf}
+\caption{Simulation variant of the rig: link to the controller with its delays and rate changes, firmware actuator, plant, and sensors.}
+\label{fig:harness_rig}
+\end{figure}
+
+\subsection{Simscape Multibody Plant}
+\label{sec:harness_plant}
+The motor and driver are Simulink blocks that evaluate the current of equation~\ref{eq:nl_current} (open circuit at zero duty) and the friction torques, including the breakaway stick-slip of the arm (equation~\ref{eq:stick}); the joint torques drive a Simscape Multibody model of the arm and the pendulum built from the CAD bodies (Figure~\ref{fig:harness_plant}), which is also the source of the twin geometry (section~\ref{sec:twin}). Since the identified parameters are divided by the unknown torque constant, the multibody model uses $K_\tau = 1\,\mathrm{N\,m/A}$, so the current in amperes is the joint torque. An arm of inertia $I_a$ carrying, at the distance $\La$, a slender pendulum of mass $m$, center of mass at $L_p$ and inertia $J_1$ has exactly the equations of motion of equation~\ref{eq:nl_mass} if
+\begin{equation}
+  \tilde G = m\, g\, L_p, \qquad \tilde J_p = J_1 + m L_p^2, \qquad \tilde h = m\, \La L_p, \qquad \tilde J_a = I_a + m \La^2 ,
+  \label{eq:harness_bodies}
+\end{equation}
+\begin{equation}
+  \therefore\; \La = \frac{g\, \tilde h}{\tilde G} = 6.81\,\mathrm{cm},
+\end{equation}
+the identified arm length of Table~\ref{tab:params}. Only $m L_p$ and $m L_p^2 + J_1$ appear, so $L_p$ was taken from the CAD model (51.2\,mm) and $m$, $J_1$, $I_a$ follow from equation~\ref{eq:harness_bodies}: the Simscape plant is the identified model drawn as bodies, not a second model with its own parameters. The test \nolinkurl{tests/test_harness.m} checks after every change that
+\begin{enumerate}
+  \item the body parameters reproduce the four lumped parameters to a relative error of $10^{-12}$;
+  \item driven by a 25\,\% square wave at 1.4\,Hz with disturbance pulses on both joints, the Simscape plant and equation~\ref{eq:nl_num} agree to better than $10^{-5}$ degrees and $10^{-5}$\,rad/s over 4\,s, which is round-off;
+  \item its linearization at the upright position gives back equation~\ref{eq:ss_up_num} and the poles 0, $+12.26$, $-12.63$ and $-29.23\,\mathrm{rad/s}$;
+  \item driven by the applied duty of the first validation run from the measured state, it reproduces the fits of Table~\ref{tab:validation} (89, 90, 92 and 88\,\%).
+\end{enumerate}
+The Simscape and the analytical models are therefore consistent, and the last check ties the harness to the recorded hardware.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.92\textwidth]{fig_harness_plant.pdf}
+\caption{Mechanical part of the plant subsystem: the arm and the pendulum as a Simscape Multibody model, driven by the joint torques $\tau_0$ and $\tau_1$. The CAD bodies are visual only; the inertial bodies (arm inertia $I_a$ and pendulum $m$, $L_p$, $J_1$) carry the identified parameters.}
+\label{fig:harness_plant}
+\end{figure}
+
+\subsection{Hybrid Controller and Stateflow Supervisor}
+\label{sec:harness_ctrl}
+The controller is the hybrid template \texttt{ctrl\_hybrid.slx} (Figure~\ref{fig:harness_ctrl}) in three groups: a shared state estimator (section~\ref{sec:cu}); the control laws, each in its own file referenced by a Subsystem Reference block (\texttt{stab\_pid}, \texttt{stab\_pole\_placement}, \texttt{stab\_lqr} and \texttt{swingup\_energy}), followed by the selection of the stabilizer and the friction compensation; and the Stateflow supervisor, which decides which law drives the motor.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.82\textwidth]{fig_harness_controller.pdf}
+\caption{Hybrid controller template: state estimator (left), the control laws as referenced subsystem files with the selection of the stabilizer and the friction compensation (middle), and the Stateflow supervisor (right).}
+\label{fig:harness_ctrl}
+\end{figure}
+
+The supervisor (Figure~\ref{fig:harness_chart}) is the discrete-event layer of the hybrid system. It has three states, each with its own continuous law: SwingUp (mode 1, duty from the swing-up law), Stabilize (mode 2, duty from the selected stabilizer) and SafeStop (mode 0, duty zero). It starts in Stabilize if the pendulum is already inside the capture region and in SwingUp otherwise. It switches from SwingUp to Stabilize when $|\theta_1| < 20^\circ$ and $|\dot\theta_1| < 8\,\mathrm{rad/s}$, and back when $|\theta_1| > 35^\circ$. From either state it enters SafeStop with the highest priority if $|\theta_0| > 122^\circ$, below the firmware travel trip of the rig (540 counts, $129.9^\circ$). Leaving SafeStop is disabled by default (\texttt{rearm} = 0), so the stop behaves like an emergency stop. Since the exit angle is larger than the catch angle, small oscillations around $20^\circ$ do not make the supervisor chatter between the two laws. Every guard and gain is set in \texttt{ctrl\_hybrid\_design.m} and no value is stored inside a block, so a design can be changed for a single run, which made the sweeps of sections~\ref{sec:lqr} and~\ref{sec:swingup} possible.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.8\textwidth]{fig_harness_supervisor.pdf}
+\caption{Stateflow supervisor of the hybrid controller with its three states and guards. The numbers at the transitions give their priority.}
+\label{fig:harness_chart}
+\end{figure}
+
+\subsection{Tests and Metrics}
+\label{sec:harness_tests}
+Four tests are defined in \texttt{furuta\_scenario.m} (Table~\ref{tab:harness_tests}); each also fails on any firmware trip. The metrics are the pendulum deviation, peak and recovery time, IAE, ISE and ITAE (equation~\ref{eq:itae}), the arm step metrics (rise time, overshoot, settling time), steady-state errors, duty peak, rms and share at the limit, and the time to catch. Uncertainty is tested with parameters drawn from the standard errors of Table~\ref{tab:params}, a given parameter set (the corner plants of section~\ref{sec:lqr_corners}), or a changed configuration such as extra delay or lag.
+
+\begin{table}[htbp]
+\centering
+\caption{Standard tests of the harness and their pass criteria.}
+\label{tab:harness_tests}
+\small
+\begin{tabular}{@{}lllll@{}}
+\toprule
+Test & Start & Event & Length & Pass criterion \\
+\midrule
+Balance & $\theta_1 = 5^\circ$ & none & 5\,s & $|\theta_1| < 3^\circ$ after 2\,s \\
+Push & $\theta_1 = 2^\circ$ & $+1.5\,\mathrm{rad/s}$ at 2\,s & 6\,s & $|\theta_1| < 3^\circ$ after 4\,s \\
+Arm step & upright & $r = 45^\circ$, 1 to 4\,s & 7\,s & $|\theta_1| < 20^\circ$, $|\theta_0 - r| < 5^\circ$ at 3.9, 6.9\,s \\
+Swing-up & hanging & none & 15\,s & $|\theta_1| < 10^\circ$ in the last 3\,s \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Limitations}
+\begin{enumerate}
+  \item The nominal case assumes no computer-link delay and a 4\,ms period; on the rig the hardware-in-the-loop step took 4.0\,ms (99th percentile 4.7\,ms).
+  \item The 0.05\,A current noise is assumed.
+  \item The harness uses a slew limit of 100 per second; the firmware default of 0.5 is too slow for feedback and must be raised before closed-loop tests.
+  \item The pendulum lag is a pure delay in 1\,ms steps (section~\ref{sec:reid_findings} traces it to the shaft coupling).
+  \item Gearbox play, motor inductance and friction flattening at speed are not modeled.
+  \item The performance results on the rig (sections~\ref{sec:lqr_hw} to~\ref{sec:ctrl_compare}) come from the onboard mode, shown equivalent to Simulink by replay (section~\ref{sec:lqr_impl}); hardware in the loop has one swing-up on the rig so far.
+\end{enumerate}
+
+%======================================================================
+\section{LQR Controller Design}
+\label{sec:lqr}
+%======================================================================
+The upright equilibrium is unstable (section~\ref{sec:stability}) but controllable from the duty cycle, so feeding back all four states can hold the pendulum. The aim is a gain that catches a disturbance quickly inside the limits of the rig: 50\,\% duty, the 1.5\,A current trip and the sensor timing. The gain comes from the linear quadratic regulator (LQR) and is checked against model and delay uncertainty in simulation.
+
+\subsection{Discrete Model}
+\label{sec:lqr_disc}
+Angles reach the controller at 250\,Hz (Table~\ref{tab:setup}), so the controller period is $T_s = 4\,\mathrm{ms}$, about twenty times shorter than the 82\,ms time constant of the falling pendulum. The gain is designed for the sampled system~\cite{franklin},
+\begin{equation}
+  \mathbf{x}[k+1] = \Phi\,\mathbf{x}[k] + \Gamma\, d[k], \qquad
+  \Phi = e^{A_4 T_s}, \qquad \Gamma = \int_0^{T_s} e^{A_4 \tau}\, d\tau\; B_d ,
+  \label{eq:lqr_disc}
+\end{equation}
+with $A_4$, $B_d$ from equation~\ref{eq:ss_up_num}. The last two entries of $\Gamma$ have opposite signs (2.443, $-2.651$): a positive duty accelerates the arm forward and kicks the pendulum backward, which is how the controller corrects a lean.
+
+\subsection{Control Law and Weights}
+\label{sec:lqr_bryson}
+The law is $d[k] = -K(\mathbf{x}[k] - \mathbf{x}_r)$ with $\mathbf{x}_r = [r\ 0\ 0\ 0]^T$ and $r = 0$ the arm reference. $K$ minimizes
+\begin{equation}
+  J = \sum_{k=0}^{\infty} \left( \mathbf{x}[k]^T Q\, \mathbf{x}[k] + R\, d[k]^2 \right),
+  \label{eq:lqr_cost}
+\end{equation}
+and follows from the solution $P$ of the discrete algebraic Riccati equation by
+\begin{equation}
+  K = \left(R + \Gamma^T P\, \Gamma\right)^{-1} \Gamma^T P\, \Phi .
+  \label{eq:lqr_K}
+\end{equation}
+A large $Q/R$ gives a stiff controller and a small $Q/R$ a soft one. The weights follow Bryson's rule~\cite{bryson}, one over the square of the largest acceptable value:
+\begin{equation}
+  Q = \operatorname{diag}\!\left( \frac{1}{\theta_{0,\max}^2},\ \frac{1}{\theta_{1,\max}^2},\ \frac{1}{\dot\theta_{0,\max}^2},\ \frac{1}{\dot\theta_{1,\max}^2} \right), \qquad R = \frac{1}{d_{\max}^2} .
+  \label{eq:bryson}
+\end{equation}
+The arm tolerance is fixed at $\theta_{0,\max} = 30^\circ$. \nolinkurl{lqr_gains.m} computes the gain with \texttt{dlqr}.
+
+\subsection{Simulation and Design Space}
+\label{sec:lqr_space}
+Every gain was tested in the harness (section~\ref{sec:harness}) with the sensor quantization, the 7\,ms pendulum lag, 40\,Hz filtered velocities and the firmware limits. In the balance test the pendulum starts $5^\circ$ off and must be within $3^\circ$ after 2\,s. In the push test it receives $+1.5\,\mathrm{rad/s}$ at 2\,s and must be within $3^\circ$ after 4\,s; recovery is scored by
+\begin{equation}
+  \mathrm{ITAE} = \int_{t_e}^{t_f} (t - t_e)\, \left|\theta_1(t)\right| dt ,
+  \label{eq:itae}
+\end{equation}
+where $t_e$ is the time of the push and $t_f$ the end of the test, in rad\,s$^2$. Stiff gains fail on current, not duty: with $\theta_{1,\max} = 4^\circ$ and $d_{\max} = 0.4$ the duty reversed from $+0.5$ to $-0.5$ while the arm moved at 2\,rad/s, and the back-EMF gave
+\begin{equation}
+  \because\; i = \frac{12\,(-0.5) - 0.4814\,(2)}{3.425} = -2.03\,\mathrm{A}
+\end{equation}
+and a trip after 56\,ms, so the binding limit is the armature current. The speed tolerances hardly matter (ITAE 0.147 to 0.169\,rad\,s$^2$ for $\dot\theta_{0,\max}$ from 12 to 32\,rad/s), so they were fixed at 20 and 30\,rad/s, leaving $\theta_{1,\max}$ and $d_{\max}$. Figure~\ref{fig:lqr_map} shows 110 designs: 99 passed, and stiffer designs recover faster but draw more current. The fastest with a 0.15\,A margin below the trip is $\theta_{1,\max} = 4.5^\circ$, $d_{\max} = 0.16$ (ITAE 0.139\,rad\,s$^2$, 1.34\,A), called the stiff design.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.8\textwidth]{fig_lqr_map.pdf}
+\caption{ITAE after the push (left) and peak armature current (right) over the two remaining design variables, nominal model and timing. Gray crosses mark designs that failed the push test, and the dashed line is the 1.5\,A trip level. The square is the starting point and the circle the fastest design with a peak current below 1.35\,A.}
+\label{fig:lqr_map}
+\end{figure}
+
+\subsection{Worst Cases}
+\label{sec:lqr_corners}
+Pendulum strength is identified only as a whole ($\tilde G$ to 9.3\,\%), so a physically consistent wrong plant scales $\tilde G$, $\tilde J_p$, $\tilde h$, $\tilde b_1$ and $\tilde\tau_p$ together, and the arm friction $\tilde B_{eq}$ is varied separately. Two standard errors in each direction give four corner plants (strength $\pm 18.6\,\%$, $\tilde B_{eq}$ $\pm 13.2\,\%$). Each is tested with nominal timing, one extra period (4\,ms) of delay, and a 10\,ms pendulum lag, giving 12 cases (Table~\ref{tab:lqr_corners}).
+
+\begin{table}[htbp]
+\centering
+\caption{Results of the 12 physically consistent worst cases, counted over the four corner plants and the two tests (8 tests per timing). The peak current is the worst over all tests, and the ITAE is the range of the push test at nominal timing.}
+\label{tab:lqr_corners}
+\small
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+Design & Nominal timing & $+4$\,ms delay & Lag 10\,ms & Peak current & ITAE [rad\,s$^2$] \\
+\midrule
+Stiff ($4.5^\circ$, 0.16) & 8/8 & 1/8 & 0/8 & 1.96\,A & 0.127--0.148 \\
+Soft ($8^\circ$, 0.10) & 8/8 & 7/8 & 7/8 & 1.45\,A & 0.210--0.247 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The stiff design passed every corner at nominal timing, but every failure with changed timing was an overcurrent trip. The soft design ($\theta_{1,\max} = 8^\circ$, $d_{\max} = 0.10$) never tripped in 24 tests. The timing, not the parameters, limits the design.
+
+\subsection{Tolerance to Delay}
+\label{sec:lqr_delay}
+For the loop broken at the duty, with phase margin $\phi_m$ (in radians) and crossover frequency $\omega_c$ of $K(zI - \Phi)^{-1}\Gamma$, the largest extra delay that keeps the loop stable is
+\begin{equation}
+  \tau_{\max} = \frac{\phi_m}{\omega_c} .
+  \label{eq:delaymargin}
+\end{equation}
+It falls from 37.0\,ms (soft) to 25.7\,ms (stiff) as $\omega_c$ rises from 28.5 to 43.8\,rad/s (Figure~\ref{fig:lqr_delay}, left). In the harness the stiff design tripped from a sensor lag of 8\,ms, the soft one from 10\,ms, and all from 11\,ms (right). This is far below $\tau_{\max}$ because the velocity filter adds about 6\,ms of lag and because the current reaches the trip before the loop is unstable. The current limit sets the usable margin.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.8\textwidth]{fig_lqr_delay.pdf}
+\caption{Left: delay margin of equation~\ref{eq:delaymargin} over the design space, for an ideally measured state. Right: peak armature current in the harness for designs blended from the soft to the stiff tolerances against the pendulum sensor lag; dots ran without a trip and crosses tripped the firmware.}
+\label{fig:lqr_delay}
+\end{figure}
+
+\subsection{Friction Compensation}
+\label{sec:lqr_fric}
+The soft design does not settle: after the push the arm swings $\pm 22^\circ$ with a 2\,s period (Figure~\ref{fig:lqr_fric}). A $1^\circ$ lean gives only 3.8\,\% duty, about half of the 7.4\,\% Coulomb friction, so the arm sticks, breaks free and overshoots. A fraction $k_f$ of the Coulomb friction is added to the output:
+\begin{equation}
+  d = d_{\mathrm{LQR}} + k_f \left( d_{c+} \max(\sigma, 0) + d_{c-} \min(\sigma, 0) \right), \qquad \sigma = \tanh\!\left(\frac{d_{\mathrm{LQR}}}{0.02}\right) ,
+  \label{eq:fric_comp}
+\end{equation}
+with $d_{c\pm} = R_m \tilde\tau_{c\pm}/V_s = 0.0737$ and $0.0733$.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.78\textwidth]{fig_lqr_fric.pdf}
+\caption{Arm and pendulum angles of the soft design in the push test without ($k_f = 0$) and with full ($k_f = 1$) friction compensation, nominal model and timing. The push is applied at 2\,s.}
+\label{fig:lqr_fric}
+\end{figure}
+
+With $k_f = 1$ the arm stays within $\pm 3.8^\circ$, the pendulum within $\pm 1.1^\circ$, and the ITAE falls from 0.222 to \textbf{0.041\,rad\,s$^2$} at 1.27\,A. The cost is delay tolerance: every $k_f \ge 0.5$ tripped with a 10\,ms lag (Table~\ref{tab:lqr_fric}). On the rig the arm starts only at the breakaway of 13 to 14\,\% (equation~\ref{eq:breakaway}), so the arm stuck at $19^\circ$ for 0.4\,s and then lurched. The compensation therefore includes the breakaway, applied at rest and fading with speed:
+\begin{equation}
+  d = d_{\mathrm{LQR}} + k_f \left( d_c(\sigma) + k_s\, e^{-(\dot\theta_0/\omega_s)^2} \left( d_s(\sigma) - d_c(\sigma) \right) \right),
+  \label{eq:fric_comp_stick}
+\end{equation}
+with $d_{s\pm} = 0.130$ and $0.140$ and $\omega_s = 0.2\,\mathrm{rad/s}$. In simulation the arm was stuck for 41 to 49\,\% of the time without compensation, 74 to 80\,\% with sliding friction only and 4\,\% with equation~\ref{eq:fric_comp_stick}.
+
+\begin{table}[htbp]
+\centering
+\caption{Soft design with friction compensation in the four corner plants (a plant counts as passed if both the balance and the push test passed).}
+\label{tab:lqr_fric}
+\small
+\begin{tabular}{@{}cccc@{}}
+\toprule
+$k_f$ & Nominal timing & Lag 10\,ms & ITAE, nominal timing [rad\,s$^2$] \\
+\midrule
+0 & 4/4 & 3/4, no trip & 0.210--0.247 \\
+0.5 & 4/4 & 0/4, tripped & 0.138--0.168 \\
+0.7 & 4/4 & 0/4, tripped & 0.101--0.113 \\
+0.85 & 4/4 & 0/4, tripped & 0.058--0.088 \\
+1 & 4/4 & 0/4, tripped & 0.039--0.049 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Final Design}
+\label{sec:lqr_final}
+Since the loop delay of the computer link was not yet measured at the time, the soft weighting was chosen: $\theta_{0,\max} = 30^\circ$, $\theta_{1,\max} = 8^\circ$, $\dot\theta_{0,\max} = 20\,\mathrm{rad/s}$, $\dot\theta_{1,\max} = 30\,\mathrm{rad/s}$, $d_{\max} = 0.10$, so $Q = \operatorname{diag}(3.648,\ 51.29,\ 0.0025,\ 0.00111)$, $R = 100$ and
+\begin{equation}
+  \therefore\;\boxed{K = \begin{bmatrix} -0.1795 & -2.155 & -0.1256 & -0.1586 \end{bmatrix}}
+  \label{eq:K_final}
+\end{equation}
+(duty output, angles in radians). The closed-loop poles are $-5.08 \pm 1.17j$ and $-25.3 \pm 8.50j\,\mathrm{rad/s}$, the phase margin is $60.6^\circ$ and the gain may drop by 2.36 before the pendulum is lost; the fast pair stays more than thirty times below the neglected electrical pole, so the reduced model remains valid. Friction compensation $k_f = 1$, $k_s = 1$ is used from firmware 1.9. The worst cases were not repeated with the breakaway term, since the Simulink block has only equation~\ref{eq:fric_comp}. The values are set in \nolinkurl{ctrl_hybrid_design.m} and the test is \nolinkurl{lqr_corner_test.m}.
+
+\subsection{Results on the Hardware}
+\label{sec:lqr_hw}
+The hybrid controller ran onboard (section~\ref{sec:harness_modes}) with this gain and both breakaway terms. Of ten runs on 19 and 20 November 2026 (firmware 1.9 to 1.11, duty limit 50\,\%), nine caught the pendulum, eight within 0.81 to 1.18\,s (simulation: 1.44\,s), and it stayed upright up to 69\,s. Table~\ref{tab:lqr_hw} gives the balance phases.
+
+\begin{table}[htbp]
+\centering
+\caption{Balance on the hardware with the gain of equation~\ref{eq:K_final} and full friction compensation (onboard mode, 4\,ms period). The pendulum spread is the standard deviation of $\theta_1$ about its mean, and the frequency is the largest peak of its spectrum.}
+\label{tab:lqr_hw}
+\small
+\begin{tabular}{@{}lcccccc@{}}
+\toprule
+Run & Catch [s] & Balance [s] & Duty at limit & RMS duty & $\theta_1$ spread & Freq. [Hz] \\
+\midrule
+19 Nov, 21:23 & 1.18 & 35.1 & 35\,\% & 37\,\% & $3.8^\circ$ & 10.6 \\
+19 Nov, 21:29 & 0.87 & 69.4 & 42\,\% & 39\,\% & $4.3^\circ$ & 10.5 \\
+19 Nov, 21:48 & 10.04 & 3.0 & 51\,\% & 41\,\% & $4.4^\circ$ & 9.7 \\
+19 Nov, 21:49 & 0.84 & 51.4 & 53\,\% & 41\,\% & $4.9^\circ$ & 9.7 \\
+19 Nov, 22:04 & 0.81 & 8.1 & 59\,\% & 43\,\% & $5.5^\circ$ & 9.4 \\
+19 Nov, 22:06 & 0.84 & 4.9 & 55\,\% & 42\,\% & $5.5^\circ$ & 9.1 \\
+19 Nov, 22:32 & 0.84 & 7.9 & 55\,\% & 42\,\% & $6.7^\circ$ & 9.6 \\
+20 Nov, 15:56 & 0.84 & 13.3 & 52\,\% & 41\,\% & $5.9^\circ$ & 9.2 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Balance is much rougher than in simulation: a 9 to 11\,Hz oscillation of 3.8 to $6.7^\circ$ with the duty at its limit 35 to 59\,\% of the time, and the arm settled 13 to $48^\circ$ off center, always on the negative side. The soft arm gain asks for only 14\,\% duty at $-45^\circ$, about the breakaway friction. Candidate causes were a pendulum lag above 7\,ms, the breakaway term (adding 13 to 14\,\% at every zero crossing of the arm speed), and gearbox play; section~\ref{sec:reid} later traced it to the lag of the shaft coupling. The current is higher than simulated. Without the breakaway terms three runs tripped at the catch (1.5\,A and 3\,A trips), so the trip was set to 4\,A. Three runs ended when the ACS712 output left the ADC range above $+3.2$\,A, so firmware 1.10 can switch the current checks off. One run ended on an invalid pendulum reading, and in one the arm passed the SafeStop angle (then $100^\circ$) after the third push by hand ($16^\circ$, $21^\circ$, then one with the arm at $-85^\circ$).
+
+\subsection{Implementation}
+\label{sec:lqr_impl}
+$K$ is computed in \nolinkurl{ctrl_hybrid_design.m} on the model of 2026-11-20 and written with 17 digits to \nolinkurl{onboard_design.h} by \nolinkurl{export_onboard.m}; \nolinkurl{onboard_rates.py} makes gains for 1, 2 and 4\,ms periods. In the firmware the controller runs every fourth tick of the 1\,kHz task:
+\begin{enumerate}
+  \item Angles: $\theta_0 = s_0 (n - n_c)\,2\pi/N_{rev}$ from the encoder, $\theta_1 = s_1 (a - a_{down})\,2\pi/4096 + \pi$ from the AS5600, with $\theta_1 = 0$ upright. A reading older than 20\,ms faults with \texttt{PEND\_INVALID}.
+  \item The estimator gives $\hat{\mathbf{x}}$ (section~\ref{sec:cu_impl}) and the supervisor selects the state (section~\ref{sec:su_impl}).
+  \item In Stabilize the request is
+  \begin{equation}
+    d[k] = -K\left(\hat{\mathbf{x}}[k] - \begin{bmatrix} r & 0 & 0 & 0 \end{bmatrix}^T\right) + k_f\left( d_c(\sigma) + k_s\, e^{-(\hat{\dot\theta}_0/\omega_s)^2}\left( d_s(\sigma) - d_c(\sigma) \right) \right).
+    \label{eq:lqr_impl}
+  \end{equation}
+  Since the retune of 2026-11-20, $k_f = 0$ on the rig.
+  \item The safety path then clips to $\pm 0.5$, limits the slew to 100 per second, inserts 1\,ms of standby before a reversal, and checks the travel limit of the device profile (540 counts, $129.9^\circ$), the heartbeat and the current.
+\end{enumerate}
+Table~\ref{tab:lqr_impl} lists the numbers. The whole controller took 143\,$\mu$s on average and 352\,$\mu$s at most per call, and 0.55\,ms with the observer (section~\ref{sec:cu_impl}).
+
+\begin{table}[htbp]
+\centering
+\caption{Parameters of the onboard LQR (generated header \texttt{onboard\_design.h}).}
+\label{tab:lqr_impl}
+\small
+\begin{tabular}{@{}ll@{}}
+\toprule
+Item & Value \\
+\midrule
+Controller period $T_s$ & 4\,ms (1 and 2\,ms with their own $K$, without the observer) \\
+$K$ & $[-0.17890,\ -1.89060,\ -0.11319,\ -0.13471]$ \\
+Weights & $Q = \operatorname{diag}(3.65,\,51.3,\,0.0025,\,0.0011)$, $R = 100$ \\
+Friction compensation & $k_f = 0$, band 0.02, $d_{c\pm} = 0.0628,\ 0.0624$, $k_s = 1$, $\omega_s = 0.2\,\mathrm{rad/s}$ \\
+Firmware limits & duty $\pm0.5$, slew 100\,s$^{-1}$, arm travel $129.9^\circ$ (540 counts) \\
+Filtered differences (\texttt{estKind} 0) & cut-off 40\,Hz, pole $e^{-2\pi\cdot40\cdot0.004} = 0.366$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.85\linewidth]{fig_slx_lqr.pdf}
+\caption{The LQR stabilizer in Simulink (\texttt{stab\_lqr.slx}): state feedback on the observer state with the arm reference.}
+\label{fig:slx_lqr}
+\end{figure}
+
+Recorded angles of a swing-up (3751 periods) and a push test (1501) from \nolinkurl{ctrl_hybrid.slx} are replayed through the C++ controller (\nolinkurl{native_onboard.cpp}). The duty agrees to $1.2\times10^{-14}$ in double precision and $3\times10^{-6}$ in single precision as on the ESP32 (one PWM step is $1/1023$), and the supervisor state matches in every period.
+
+\subsection{Limitations}
+\begin{enumerate}
+  \item Design and worst cases are simulations without breakaway friction. On the rig the pendulum holds, but with a 9 to 11\,Hz oscillation and an arm offset up to $48^\circ$ (section~\ref{sec:lqr_hw}).
+  \item Timing is covered by two discrete cases. The computer link delay was not measured, and intermediate lags and combined delays were not tested.
+  \item One simulation per design point, so the map boundaries are noisy (hence the 0.15\,A margin).
+  \item Gearbox play and the flattening of arm friction at speed are not modeled.
+  \item Velocities come from filtered differences. An observer that removes sensor lag would allow a stiffer gain (section~\ref{sec:cu}).
+\end{enumerate}
+
+%======================================================================
+\section{Swing-Up Controller Design}
+\label{sec:swingup}
+%======================================================================
+The LQR can only hold the pendulum near upright, so a swing-up controller must bring it from hanging rest into the region the LQR can hold, within the same limits: 1.5\,A trip, 50\,\% duty and the arm stop of the supervisor (then $\pm 100^\circ$). The knobs of the law are computed from physics, the target region and design space are mapped in the harness, and the final choice is made on the worst cases.
+
+\subsection{Pendulum Energy}
+\label{sec:su_energy}
+The pendulum energy measured from upright rest is
+\begin{equation}
+  E = \frac{1}{2}\tilde J_p\, \dot\theta_1^2 + \tilde G \left(\cos\theta_1 - 1\right), \qquad e = \frac{E}{2\tilde G},
+  \label{eq:su_E}
+\end{equation}
+so $e = -1$ is hanging still and $e = 0$ just reaches the top, the quantity regulated by energy-based swing-up~\cite{astrom2000}. Using the pendulum row of equation~\ref{eq:nl_mass} and neglecting centrifugal and friction terms,
+\begin{equation}
+  \therefore\; \dot E \approx -\tilde h \cos\theta_1\, \dot\theta_1\, \ddot\theta_0 .
+  \label{eq:su_Edot}
+\end{equation}
+The motor changes the energy only through the arm acceleration, and energy rises when the pivot accelerates against the motion of the bob, like pumping a swing. Since $\tilde h/\tilde J_p = 1.086$, arm acceleration transfers almost one to one, so moderate accelerations suffice. A law proportional to the energy error stalled about $38^\circ$ short of the top in the harness, because the push fades where friction still removes energy. The law here keeps full push until the energy is near its target, set slightly above $e = 0$.
+
+\subsection{Control Law}
+\label{sec:su_law}
+The law has four parts, each with one physical purpose, and a breakaway feedforward added after the first rig runs:
+\begin{enumerate}
+  \item \emph{Energy pump}: the arm accelerates against $\cos\theta_1\,\dot\theta_1$ with size $a_p$, faded near the target $E_0$ ($\operatorname{sat}$ limits to $\pm 1$):
+  \begin{equation}
+    a_{\mathrm{pump}} = -a_p\, \operatorname{sat}\!\left(k_E\, (E_0 - e)\right) \tanh\!\left( \frac{\dot\theta_1 \cos\theta_1}{\omega_s} \right).
+    \label{eq:su_pump}
+  \end{equation}
+  \item \emph{Kick from rest}: a pendulum at rest gives no push direction, so while $e < -1 + e_k$ the arm accelerates with a constant $a_k$.
+  \item \emph{Arm centering}: a weak spring and damper keep the arm near its reference $r$:
+  \begin{equation}
+    \ddot\theta_{0,\mathrm{cmd}} = a_{\mathrm{pump}} - \omega_c^2\, (\theta_0 - r) - 2\zeta_c\, \omega_c\, \dot\theta_0 .
+    \label{eq:su_center}
+  \end{equation}
+  \item \emph{Current command}: the acceleration becomes a current and then a duty:
+  \begin{equation}
+    i_{\mathrm{cmd}} = \operatorname{sat}_{i_{\max}}\!\left( \tilde J_a\, \ddot\theta_{0,\mathrm{cmd}} + \tilde B_{eq}\, \dot\theta_0 + \tilde\tau_c(\dot\theta_0) \right), \qquad
+    d = \operatorname{sat}_{d_{\max}}\!\left( \frac{R_m\, i_{\mathrm{cmd}} + K_b\, \dot\theta_0}{V_s} \right).
+    \label{eq:su_current}
+  \end{equation}
+  Because the back-EMF is added to the duty, reversing the acceleration while the arm moves changes the current only up to $i_{\max}$, avoiding the current spike of section~\ref{sec:lqr_space}.
+  \item \emph{Breakaway feedforward}: on the rig the kick commanded only 11.1\,\% duty, below the 13\,\% breakaway, and the arm stayed still for 9 to 27\,s. The friction term was therefore extended with the breakaway, applied at rest in the direction of the commanded acceleration:
+  \begin{equation}
+    \tilde\tau_f = \tilde\tau_c(\dot\theta_0) + k_{st}\, e^{-(\dot\theta_0/\omega_{st})^2} \left( \tilde\tau_s(\sigma_a) - \tilde\tau_c(\dot\theta_0) \right), \qquad \sigma_a = \tanh\!\left(\frac{\ddot\theta_{0,\mathrm{cmd}}}{a_{st}}\right),
+    \label{eq:su_stick}
+  \end{equation}
+  replacing $\tilde\tau_c$ in equation~\ref{eq:su_current}, with $k_{st} = 1$, $\omega_{st} = 0.2\,\mathrm{rad/s}$, $a_{st} = 5\,\mathrm{rad/s^2}$. The kick then commands 24.1\,\%. In simulation the law without it never moves the arm, as on the rig, and with it the pendulum is caught after 1.44\,s.
+\end{enumerate}
+
+\subsection{Starting Values from Physics}
+\label{sec:su_physics}
+\emph{Energy target.} $E_0$ is the energy lost to friction from horizontal to top. With $\omega_n = \sqrt{\tilde G/\tilde J_p} = 12.51\,\mathrm{rad/s}$,
+\begin{equation}
+  \therefore\; E_0 = \frac{\tilde\tau_p\, \frac{\pi}{2} + \tilde b_1\, 4\omega_n \left(1 - \sin\frac{\pi}{4}\right)}{2\tilde G} = \frac{1.002\times10^{-3} + 1.771\times10^{-3}}{0.05797} = 0.048 ,
+  \label{eq:su_E0}
+\end{equation}
+and the fade band is $k_E = 1/E_0 = 21$.
+
+\emph{Push size.} A push lasts a quarter swing, $T_q = \pi/(2\omega_n) = 0.126\,\mathrm{s}$. The current limit $i_{\max} = 1.0\,\mathrm{A}$ gives $a_p \le 132\,\mathrm{rad/s^2}$ and the duty limit $d_{\max} = 0.45$ gives
+\begin{equation}
+  a_p \le \frac{d_{\max} V_s - R_m \tilde\tau_{c+}}{R_m \tilde J_a + \left(R_m \tilde B_{eq} + K_b\right) T_q} = 52.1\,\mathrm{rad/s^2},
+\end{equation}
+so the duty is tighter and $a_p = 52\,\mathrm{rad/s^2}$ is the start value.
+
+\emph{Centering and kick.} $\omega_c = \omega_n/3 = 4.2\,\mathrm{rad/s}$ with $\zeta_c = 0.7$; $a_k = 1.5\,\tilde\tau_{c+}/\tilde J_a = 69\,\mathrm{rad/s^2}$ ends at $5^\circ$ swing ($e_k = 0.0019$); smoothing bands $\omega_s = \omega_f = 1\,\mathrm{rad/s}$. \nolinkurl{swingup_knobs.m} computes these.
+
+\subsection{The Target: Catch Region of the LQR}
+\label{sec:su_catch}
+The closed loop with the final LQR was started from a grid of $\theta_1$ ($\pm 35^\circ$) and $\dot\theta_1$ ($\pm 14\,\mathrm{rad/s}$) with the arm centered. A state is held if the firmware did not trip and $|\theta_1| < 10^\circ$ in the last second of a 3\,s run.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.78\textwidth]{fig_swingup_catch.pdf}
+\caption{Catch region of the LQR: states at the hand-over that the LQR holds (colored by their peak armature current), states that fall (light gray) and states that trip the firmware (crosses). The lines are the energy curves $e = 0$ and $e = E_0$ for a pendulum rising toward the top, the dashed box is the catch guard of the supervisor and the circles are the hand-over states of the final swing-up design in the 12 worst cases of section~\ref{sec:su_corners}.}
+\label{fig:su_catch}
+\end{figure}
+
+Only 215 of 841 states are held (Figure~\ref{fig:su_catch}), in a narrow diagonal band where the pendulum is still rising. States moving away from upright fall or trip (350 of 841). The current grows with hand-over angle: at least 1.26\,A at $10^\circ$ and 1.69\,A at $20^\circ$. Arm travel is a separate cost (correlation with current 0.32): the 43 held states below the trip level moved the arm $23.9^\circ$ at the median and up to $70.3^\circ$. The hand-over states of the 12 worst cases lie at the edge of the band ($\theta_1 = -17.6$ to $-16.1^\circ$, $\dot\theta_1 = 4.6$ to 5.5\,rad/s). An energy target slightly above zero delivers the pendulum into this band.
+
+\subsection{Design Space}
+\label{sec:su_space}
+The swing-up test starts hanging, hands over at $|\theta_1| < 20^\circ$ and $|\dot\theta_1| < 8\,\mathrm{rad/s}$, and passes if the firmware did not trip and $|\theta_1| < 10^\circ$ in the last 3\,s of 15\,s. The starting values pass with a catch after 3.51\,s and the arm at $61^\circ$. Each knob was varied alone (Table~\ref{tab:su_oat}). $E_0$ and $k_E$ act only as thresholds, and the current limit $i_{\max}$ never acts. The push $a_p$ sets the speed and the centering $\omega_c$ the arm travel, so the design reduces to these two (Figure~\ref{fig:su_map}, 56 designs, 37 passed). The catch time falls from about 4.5\,s to 0.8\,s as the push grows, but many passing designs swing the arm to 90 to $98^\circ$. Weak pushes ($a_p \le 50$) are unreliable, and $a_p = 110$ raises the peak current to 1.58\,A. The useful region is $\omega_c = 5.75$ to $6.5\,\mathrm{rad/s}$ and $a_p = 70$ to $90\,\mathrm{rad/s^2}$ (catch 1.1 to 1.8\,s, arm 39 to $65^\circ$). Unlike the LQR, the arm travel, not the current, is the binding limit.
+
+\begin{table}[htbp]
+\centering
+\caption{One knob at a time around the starting values of section~\ref{sec:su_physics} (one swing-up test per value).}
+\label{tab:su_oat}
+\small
+\begin{tabular}{@{}lll@{}}
+\toprule
+Knob & Values & Effect \\
+\midrule
+$a_p$ [rad/s$^2$] & 30 to 100 & fails below 52; catch from 3.51 to 0.88\,s, arm from $61^\circ$ to $91^\circ$ \\
+$\omega_c$ [rad/s] & 2 to 7 & arm $96^\circ$ at 2, $61^\circ$ to $66^\circ$ at 3 to 5.5, fails at 7 \\
+$E_0$ & 0.01 to 0.18 & fails at 0.025 and below; no change above 0.048 \\
+$k_E$ & 5 to 80 & fails at 10 and below; no change above 21 \\
+$\zeta_c$ & 0.4 to 1.4 & catch from 2.9 to 7.5\,s, fails at 1.4 \\
+$a_k$ [rad/s$^2$], $i_{\max}$ [A] & 40 to 150, 0.6 to 1.2 & no effect on passing or catch time \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.8\textwidth]{fig_swingup_map.pdf}
+\caption{Time to catch (left) and largest arm angle (right) over the two remaining design variables, nominal model and timing. Gray crosses mark designs that failed the swing-up test, and the circle marks the final design.}
+\label{fig:su_map}
+\end{figure}
+
+\subsection{Worst Cases}
+\label{sec:su_corners}
+Six designs were run through the 12 worst cases of section~\ref{sec:lqr_corners} (Table~\ref{tab:su_corners}). Every failure was a caught pendulum with a fast arm that ran past the $100^\circ$ stop; none was an overcurrent trip. With three more noise seeds (36 tests each), the designs 80\,/\,6.5 and 90\,/\,5.75 (push in rad/s$^2$ / centering in rad/s) passed all 36 and 85\,/\,6.0 failed 9, all with the extra delay. The neighbors of 80\,/\,6.5 passed 12 ($\omega_c = 6.9$), 11 ($\omega_c = 6.1$) and 10 ($a_p = 75$ and 85) of 12, so the push must stay within about $\pm 5\,\%$.
+
+\begin{table}[htbp]
+\centering
+\caption{Swing-up designs in the 12 physically consistent worst cases (one test per case). The catch time and the arm angle are taken over the passing tests, the peak current over all tests.}
+\label{tab:su_corners}
+\small
+\begin{tabular}{@{}ccccc@{}}
+\toprule
+$a_p$ [rad/s$^2$] / $\omega_c$ [rad/s] & Passed & Catch [s] & Largest $|\theta_0|$ & Peak current \\
+\midrule
+70 / 5.75 & 9/12 & 1.45--1.82 & $49^\circ$ & 1.15\,A \\
+80 / 5.75 & 9/12 & 1.46--1.56 & $75^\circ$ & 1.45\,A \\
+90 / 5.75 & 12/12 & 1.14--1.20 & $69^\circ$ & 1.49\,A \\
+70 / 6.5 & 9/12 & 1.73--2.16 & $58^\circ$ & 1.48\,A \\
+80 / 6.5 & 12/12 & 1.43--1.52 & $50^\circ$ & 1.57\,A \\
+90 / 6.5 & 11/12 & 1.12--1.18 & $73^\circ$ & 1.39\,A \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Final Design}
+\label{sec:su_final}
+Of the two designs passing all 48 tests, $a_p = 80\,\mathrm{rad/s^2}$, $\omega_c = 6.5\,\mathrm{rad/s}$ was chosen: arm within $50^\circ$ (margin $50^\circ$ against $31^\circ$) and a catch time that varied by less than 0.1\,s over all cases. Its peak current of 1.57\,A occurred once and did not trip. The knobs are
+\begin{equation}
+  \boxed{E_0 = 0.048,\quad k_E = 21,\quad a_p = 80\,\mathrm{rad/s^2},\quad \omega_c = 6.5\,\mathrm{rad/s},\quad \zeta_c = 0.7,\quad a_k = 69\,\mathrm{rad/s^2}}
+  \label{eq:su_final}
+\end{equation}
+with $e_k = 0.0019$, $\omega_s = \omega_f = 1\,\mathrm{rad/s}$, $i_{\max} = 1.0\,\mathrm{A}$, $d_{\max} = 0.45$ and the breakaway feedforward.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.78\textwidth]{fig_swingup_run.pdf}
+\caption{Swing-up of the final design, nominal model and timing: pendulum energy in units of $2\tilde G$ (true and estimated from the measured angles), pendulum and arm angles, and armature current with the 1.5\,A trip level. The vertical line marks the hand-over to the LQR.}
+\label{fig:su_run}
+\end{figure}
+
+In Figure~\ref{fig:su_run} the pendulum is caught after \textbf{1.47\,s} with a peak current of 0.82\,A and the arm within $47^\circ$. After the catch the arm swings $\pm 21^\circ$, the friction limit cycle of section~\ref{sec:lqr_fric}. The law is in \nolinkurl{swingup_energy.slx}, the knobs in \nolinkurl{ctrl_hybrid_design.m}. Onboard, the full controller reproduces this duty to $7\times10^{-15}$ (breakaway terms off, since the Simulink blocks lack them).
+
+\subsection{Implementation}
+\label{sec:su_impl}
+The firmware (\texttt{supervise} in \nolinkurl{onboard.h}) evaluates the same transitions as the Stateflow chart every tick on the observer estimate:
+\begin{itemize}
+  \item any state $\rightarrow$ SafeStop if $|\hat\theta_0| > 122^\circ$ (motor stops, \texttt{ONBOARD\_SAFE\_STOP});
+  \item SwingUp $\rightarrow$ Stabilize if $|\hat\theta_1| < 20^\circ$ and $|\hat{\dot\theta}_1| < 8\,\mathrm{rad/s}$ (the dashed box of Figure~\ref{fig:su_catch});
+  \item Stabilize $\rightarrow$ SwingUp if $|\hat\theta_1| > 35^\circ$ (a balance-only run ends instead, with \texttt{ONBOARD\_PENDULUM\_LOST}).
+\end{itemize}
+The PID resets its arm integral at the hand-over (section~\ref{sec:pid_integral}). In SwingUp each tick computes the energy (equation~\ref{eq:su_E}), the pump with the kick, the centering, the friction torque of equation~\ref{eq:su_stick}, the current, and the duty of equation~\ref{eq:su_current} from the observer state, then applies the same clip, slew and reversal logic as the LQR (section~\ref{sec:lqr_impl}). Table~\ref{tab:su_impl} lists the parameters. The replay test of section~\ref{sec:lqr_impl} covers the swing-up (3751 periods), and a separate test checks that the kick commands more than the breakaway duty plus 2\,\% and that the laws agree to $10^{-6}$ at a moving arm.
+
+\begin{table}[htbp]
+\centering
+\caption{Parameters of the onboard swing-up and supervisor (generated header \texttt{onboard\_design.h}).}
+\label{tab:su_impl}
+\small
+\begin{tabular}{@{}ll@{}}
+\toprule
+Group & Values \\
+\midrule
+Pump & $E_0 = 0.048$, $k_E = 21$, $a_p = 80\,\mathrm{rad/s^2}$, $\omega_s = 1\,\mathrm{rad/s}$ \\
+Kick & $a_k = 69\,\mathrm{rad/s^2}$, $e_k = 0.0019$ \\
+Centering & $\omega_c = 6.5\,\mathrm{rad/s}$, $\zeta_c = 0.7$ \\
+Motor inverse & $\omega_f = 1\,\mathrm{rad/s}$, $k_{st} = 1$, $\omega_{st} = 0.2\,\mathrm{rad/s}$, $a_{st} = 5\,\mathrm{rad/s^2}$, $\tilde\tau_{s\pm} = 0.2675$ \\
+Limits & $i_{max} = 1.0$\,A, $d_{max} = 0.45$ \\
+Supervisor & catch $20^\circ$ and $8\,\mathrm{rad/s}$, exit $35^\circ$, SafeStop at $122^\circ$, no re-arm \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Limitations}
+\begin{enumerate}
+  \item The design is simulated. On the rig the law without the feedforward could not start, and with it the pendulum was caught after 0.81 to 1.18\,s in eight of ten runs (section~\ref{sec:lqr_hw}). The worst cases were not repeated with the feedforward.
+  \item The push tolerance is narrow ($\pm 5\,\%$) and depends on the identified $\tilde J_a$ and Coulomb friction. The corner plants vary only $\tilde B_{eq}$, and gearbox play and friction flattening at speed are not modeled.
+  \item The hand-over at about $17^\circ$ costs up to 1.57\,A and is set by the catch guard and the LQR, not by the swing-up law.
+  \item Map boundaries are noisy (one or a few simulations per point), and only one approach side was tested.
+\end{enumerate}
+
+%======================================================================
+\section{Learned Swing-Up}
+\label{sec:rl}
+%======================================================================
+After the re-identification, the energy-law swing-up of section~\ref{sec:swingup} needed 2.1 to 4.2\,s on the rig, and on 11 December 2026 it did not catch the pendulum within 6\,s in any of 5 runs. The cause is arm friction: near the end of each swing the law asks for a duty below the breakaway value (equation~\ref{eq:stick}), and the arm does not move. A small neural network was therefore added to correct the law (files in \nolinkurl{rl/}).
+
+\subsection{Controller and Training}
+The duty is the energy-law duty plus a correction,
+\begin{equation}
+  d = d_E + c\, a, \qquad a \in [-1, 1],
+  \label{eq:rl_duty}
+\end{equation}
+where $a$ is the network output and $c$ the largest correction (0.15 first, 0.4 in the fast design). The balance controller is unchanged (sections~\ref{sec:cu_lqr} and~\ref{sec:pid_final}). The network has 31 inputs (last 5 sensor readings, last 5 duties and $d_E$), two hidden layers of 64 or 32 units and one output. The $64\times64$ network adds 350\,$\mu$s to the 4\,ms period. It was trained in simulation by trial and error (soft actor-critic~\cite{haarnoja2018}) on the model of section~\ref{sec:reid}, with sensor lag (7 to 15\,ms), noise, and a different plant in every episode (friction $\pm 25$ to 30\,\%, arm inertia $\pm 15\,\%$, pendulum damping $\pm 30\,\%$). An episode counts only if the balance controller holds the catch for 1\,s. On 300 random plants the first network caught 299 and the energy law 223.
+
+\subsection{Rig Results}
+Figure~\ref{fig:rl_runs} compares three swing-ups. The energy law keeps swinging without reaching the top. The first network catches at 0.96\,s with the arm within $41^\circ$. The fast design (ceiling 0.9, current limit 2\,A) catches at \textbf{0.38\,s}. Figure~\ref{fig:rl_capture} shows all 104 runs of 22 November to 12 December: 93 caught, and the learned swing-up settles at about 1.0\,s, then at 0.4\,s after the changes below.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.7\textwidth]{fig_rl_runs.pdf}
+\caption{Three swing-ups on the rig: pendulum angle ($180^\circ$ hanging, $0^\circ$ upright), arm angle, duty and current. Dotted lines mark the hand-over to the PID balance.}
+\label{fig:rl_runs}
+\end{figure}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.72\textwidth]{fig_rl_capture.pdf}
+\caption{Capture time of every swing-up run, in time order. The early stops (triangles) are faults and manual stops.}
+\label{fig:rl_capture}
+\end{figure}
+
+\subsection{Why the Simulation Was Too Fast}
+The simulation promised 0.66\,s for the fast network and the rig gave 0.93\,s. The plant was refitted to the first 0.5\,s of the rig swing-up. The fit gave, as factors on the identified values: arm viscous friction $\times 3.0$ (the bound of the search), Coulomb $\times 0.63$, breakaway $\times 1.43$, arm inertia $\times 1.5$, pendulum damping $\times 1.54$, supply voltage $\times 0.93$. On this plant the simulation gives 0.93\,s too. The model of section~\ref{sec:reid} is good for slow balancing but has too little friction and inertia at swing-up speed. The later networks were trained on the refitted plant.
+
+\subsection{Current Limit}
+With a duty ceiling of 0.9 the simulated peak current is 3.6\,A, above the $+3.2$\,A range of the current sensor, and 4 of 10 runs stopped on a saturated reading. Three changes were made:
+\begin{enumerate}
+  \item Firmware 1.17 accepts a saturated reading for 30\,ms, and adds a trip that does not use the sensor: the current calculated from duty and arm speed above 5\,A for 10\,ms.
+  \item Firmware 1.18 limits the duty to
+  \begin{equation}
+    \frac{-i_{lim} R_m + K_b \dot\theta_0}{V_s} \le d \le \frac{i_{lim} R_m + K_b \dot\theta_0}{V_s},
+    \label{eq:ilim}
+  \end{equation}
+  with $R_m$ the armature resistance, $K_b$ the back-EMF constant and $V_s$ the supply voltage ($i_{lim} = 0$ is off).
+  \item The travel limit was raised from 510 to 540 counts ($129.9^\circ$) and SafeStop from $100^\circ$ to $122^\circ$.
+\end{enumerate}
+With firmware 1.17 and a network trained for the 0.9 ceiling, 10 of 10 runs caught at a ceiling of 0.75 (median 0.40\,s) and 3 of 3 at 0.9 (0.40\,s). The app presets give 0.72\,s at ceiling 0.5 and 0.37 to 0.40\,s at 0.9.
+
+\subsection{How Fast Can It Be?}
+The shortest catch time was computed in simulation on the refitted plant, with the duty as 3 to 5 constant steps and the arm starting at center (Figure~\ref{fig:rl_limit}). Up to a ceiling of 0.75 the rig is at this limit, so the ceiling, not the network, sets the time. At 0.9 the network needs 0.38\,s against 0.29\,s, because training keeps the arm within $80^\circ$ (the fast solution reaches $91^\circ$) and the network can only correct the energy law, which pushes the wrong way for 44 to 176\,ms. Either limit alone costs at least 0.09\,s. For comparison, Homburger et al.~\cite{homburger2025} report 392\,ms with a nonlinear predictive controller on a dSPACE system; the pendulum and the catch definition differ.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.6\textwidth]{fig_rl_limit.pdf}
+\caption{Shortest catch time in simulation (upper bounds, not proven optimal) and the learned swing-up on the rig, by duty ceiling.}
+\label{fig:rl_limit}
+\end{figure}
+
+\subsection{Limitations}
+\begin{enumerate}
+  \item Each configuration was run 3 to 10 times, so success rates are known only to about 10 to 30 points.
+  \item The refit used a few runs and its arm friction is at the search bound. The LQR and PID still use the older plant.
+  \item A network without the energy law caught 30 of 30 in 0.67\,s on the old plant but 90 of 100 in 1.09\,s on the refitted one; the firmware does not support it.
+  \item The fastest runs move the arm to $69^\circ$ and draw 1.6 to 1.9\,A on average; their safety rests on the limits above.
+  \item A blocked arm was not trained for: one run took 3.69\,s because the arm was held by hand for 2\,s.
+\end{enumerate}
+
+%======================================================================
+\section{Observer and LQR Update}
+\label{sec:cu}
+%======================================================================
+The LQR of section~\ref{sec:lqr_final} tolerates only about 6\,ms of pendulum lag on the rig, while the shaft coupling adds 9 to 15\,ms (section~\ref{sec:reid_lqr}). This section describes a model-based observer that compensates the lag, the LQR redesigned on the model of section~\ref{sec:reid}, the firmware, and the first hardware results.
+
+\subsection{Why the Gains Alone Cannot Fix It}
+A sweep of the Bryson limits on the new model (periods of 1, 2, 4\,ms; velocity filters of 20, 40, 80\,Hz) found no four-gain LQR with a lag margin above 11 to 12\,ms. Designs close to it limited the duty to 2 to 4\,\%, below the arm breakaway. A constant gain on a reading 10 to 15\,ms old pushes toward where the pendulum was, which is too late for the unstable mode at $+12.1\,\mathrm{rad/s}$. The lag has to be compensated in the state estimate.
+
+\subsection{Model-Based Observer}
+\label{sec:cu_impl}
+The observer keeps the state estimate $\hat{\mathbf{x}}_d$ at the moment of the pendulum reading, $n_d = 3$ periods (12\,ms) ago, with the last $n_d + 1$ duties. Each period (Figure~\ref{fig:slx_observer}):
+\begin{enumerate}
+  \item \emph{Predict}: step $\hat{\mathbf{x}}_d$ one period with the nonlinear model (equation~\ref{eq:nl_num}, one Runge--Kutta step) and the duty that acted then.
+  \item \emph{Correct}: $\hat{\mathbf{x}}_d \leftarrow \hat{\mathbf{x}}_d + L\mathbf{r}$, with $\mathbf{r}$ the difference between the readings (arm from $n_d$ periods ago, pendulum now, wrapped to $\pm\pi$) and the predicted angles. $L$ holds critically damped alpha--beta gains: $\alpha = 1 - \lambda^2 = 0.395$ on the angles, $\beta/T_s = (1-\lambda)^2/T_s = 12.3\,\mathrm{s^{-1}}$ on the velocities, $\lambda = e^{-2\pi f_{ab}T_s}$, $f_{ab} = 10$\,Hz.
+  \item \emph{Roll forward}: step a copy through the $n_d$ newer duties to the present. This is the state given to the stabilizer and the swing-up.
+\end{enumerate}
+The model input is the duty the controller requested, not the slewed duty. The model includes stick--slip (\nolinkurl{furuta_rhs.m}). A model-free alpha--beta tracker ($f_{trk} = 25$\,Hz) runs in parallel as fallback. \texttt{ctrlP.est.kind} selects the observer (1), the fallback (2) or filtered differences (0).
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.9\linewidth]{fig_slx_observer.pdf}
+\caption{The model-assisted observer in Simulink (\texttt{est\_observer.slx}): duty history and delayed arm reading, the prediction and comparison functions with the gain $L$, the roll-forward to the present tick, and the selection of the fallback estimate.}
+\label{fig:slx_observer}
+\end{figure}
+
+\subsection{Redesigned LQR}
+\label{sec:cu_lqr}
+With the Bryson limits unchanged and the new model,
+\begin{equation}
+  \therefore\;\boxed{K = \begin{bmatrix} -0.1789 & -1.891 & -0.1132 & -0.1347 \end{bmatrix}}
+  \label{eq:K_20261120}
+\end{equation}
+with poles $-28.40 \pm 9.91j$ and $-4.99 \pm 1.94j\,\mathrm{rad/s}$. The friction duties follow the new model (6.3\,\% sliding, 6.0\,\% breakaway). In simulation (quantized sensors, 12\,ms lag, $3^\circ$ play) the observer design held the pendulum within 1.0 to $1.6^\circ$ rms on five perturbed plants without saturating the duty; filtered differences saturated it 48 to 66\,\% of the time. Table~\ref{tab:cu_harness} compares the controllers for three lags. The harness reproduces the rig behavior of the previous controller, and the updated one removes the oscillation at every lag.
+
+\begin{table}[htbp]
+\centering
+\caption{Harness on the model of 2026-11-20: previous controller (equation~\ref{eq:K_final}, filtered differences, compensation $k_f = 1$) against the updated one (equation~\ref{eq:K_20261120}, observer). Balance scenario after the catch; swing-up from rest.}
+\label{tab:cu_harness}
+\small
+\begin{tabular}{@{}llcccc@{}}
+\toprule
+Lag & Controller & Pendulum rms & Duty at limit & Current rms & Swing-up: catch, arm max \\
+\midrule
+9\,ms & previous & $3.7^\circ$ & 50\,\% & 1.65\,A & 0.84\,s, $85^\circ$ \\
+ & updated, $k_f = 1$ & $0.34^\circ$ & 0\,\% & 0.21\,A & 1.76\,s, $43^\circ$ \\
+ & updated, $k_f = 0$ & $1.33^\circ$ & 0\,\% & 0.24\,A & 1.76\,s, $43^\circ$ \\
+12\,ms & previous & $5.2^\circ$ & 59\,\% & 1.65\,A & 0.86\,s, $87^\circ$ \\
+ & updated, $k_f = 1$ & $0.32^\circ$ & 0\,\% & 0.19\,A & 1.40\,s, $44^\circ$ \\
+ & updated, $k_f = 0$ & $1.19^\circ$ & 0\,\% & 0.24\,A & 1.40\,s, $44^\circ$ \\
+15\,ms & previous & $6.8^\circ$ & 65\,\% & 1.63\,A & failed \\
+ & updated, $k_f = 1$ & $0.24^\circ$ & 0\,\% & 0.20\,A & 1.40\,s, $45^\circ$ \\
+ & updated, $k_f = 0$ & $1.24^\circ$ & 0\,\% & 0.25\,A & 1.40\,s, $45^\circ$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Firmware and Verification}
+\label{sec:cu_firmware}
+The observer runs onboard (\nolinkurl{onboard.h}) with numbers generated by \nolinkurl{export_onboard.m} (Table~\ref{tab:obs_impl}). The ESP32-S3 has a single-precision unit only: a double-precision step took 2.65\,ms (3.32\,ms worst) of the 4\,ms period. Three changes brought it to \textbf{0.55\,ms} mean (0.73 to 0.80\,ms worst): single precision, one Runge--Kutta substep, and evaluating only the selected law. Two substeps need 0.93\,ms worst, so the firmware accepts only periods of 4\,ms with 1 or 2 substeps. The observer state depends on the whole duty history, so any model difference would grow over the 5252 replayed periods; the C++ copy matches Simulink to $1.2\times10^{-14}$ (double) and $3\times10^{-6}$ (single, 300 times below one PWM step).
+
+\begin{table}[htbp]
+\centering
+\caption{Parameters of the onboard observer (\texttt{onboard\_design.h}).}
+\label{tab:obs_impl}
+\small
+\begin{tabular}{@{}lp{0.68\textwidth}@{}}
+\toprule
+Item & Value \\
+\midrule
+Lag compensated & $n_d = 3$ ticks (12\,ms), allowed 1 to 16 \\
+Correction bandwidth & $f_{ab} = 10$\,Hz, critically damped alpha--beta \\
+Fallback bandwidth & $f_{trk} = 25$\,Hz \\
+Runge--Kutta substeps & 1 per tick \\
+Duty input & requested duty, saturated to $\pm0.5$ \\
+Model & identified model of 2026-11-20, e.g.\ $R_m = 2.692\,\Omega$, $K_b = 0.4427$, $V_s = 12$\,V, $\tilde J_a = 5.488\times10^{-3}$, $\tilde J_p = 2.80\times10^{-4}$, $\tilde G = 0.04378$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Hardware Results}
+\label{sec:cu_rig}
+Table~\ref{tab:cu_rig} compares the controllers on the rig (swing-up and balance, 15\,s).
+
+\begin{table}[htbp]
+\centering
+\caption{Hardware runs of 2026-11-20 (onboard mode, 4\,ms). Balance values from 1\,s after the catch.}
+\label{tab:cu_rig}
+\footnotesize
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+Controller & Catch & Swing-up arm & Pendulum rms & Arm, balancing & Saturation, current \\
+\midrule
+previous (firmware 1.11) & 0.83\,s & $-37$ to $+83^\circ$ & $4.94^\circ$ & $-65$ to $+29^\circ$ & 49\,\%, 1.62\,A \\
+updated, $k_f = 1$, run 1 & 2.16\,s & $-33$ to $+43^\circ$ & $2.10^\circ$ & $-22$ to $-9^\circ$ & 0\,\%, 0.31\,A \\
+updated, $k_f = 1$, run 2 & 1.84\,s & $-32$ to $+43^\circ$ & $1.73^\circ$ & $-18$ to $-8^\circ$ & 0\,\%, 0.30\,A \\
+updated, $k_f = 0$, run 1 & 1.43\,s & $-28$ to $+44^\circ$ & $1.33^\circ$ & $-36$ to $+15^\circ$ & 0\,\%, 0.31\,A \\
+updated, $k_f = 0$, run 2 & 1.42\,s & $-32$ to $+43^\circ$ & $1.22^\circ$ & $-36$ to $+15^\circ$ & 0\,\%, 0.27\,A \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The 9 to 11\,Hz oscillation is gone: motion between 5 and 15\,Hz fell from $4.47^\circ$ to $0.57^\circ$ rms ($k_f = 1$) and $0.25^\circ$ ($k_f = 0$). The duty never reached its limit and the current fell to a fifth. A hand push to $13.5^\circ$ was recovered within $3^\circ$ in 0.70\,s. Unlike in the harness, friction compensation made the pendulum worse: with $k_f = 1$ a 2.9\,Hz wobble remained ($2.0^\circ$ against $1.0^\circ$ rms), although the arm stayed within $10^\circ$ instead of $50^\circ$. The $\pm 6\,\%$ switching term plus the play and lag of the coupling forms a limit cycle, which the harness (no play) did not predict, and the friction values changed by more than 50\,\% between 7 and 20 November. $k_f = 0$ was selected: the pendulum is about 35\,\% calmer at the same current, and the arm stays within about $\pm 25^\circ$ of its mean.
+
+\subsection{Limitations}
+\begin{enumerate}
+  \item Two runs of about 13\,s per setting on one day.
+  \item The coupling is modeled by a lag only, so the harness overrates friction compensation.
+  \item The balanced pendulum reads about $+0.7$ to $+1^\circ$, which shifts the arm by $-10$ to $-15^\circ$; the upright reference is not corrected.
+  \item The worst-case tests of sections~\ref{sec:lqr_corners} and~\ref{sec:su_corners} were not repeated with the observer.
+\end{enumerate}
+
+%======================================================================
+\section{PID Controller Design}
+\label{sec:pid}
+%======================================================================
+The brief asks for a PID stabilizer as well as the LQR, to compare them on the same rig. This section designs the PID slot \texttt{stab\_pid.slx} of section~\ref{sec:harness_ctrl}: start from the LQR, add integral action on the arm, and tune in the harness. The swing-up, observer and supervisor are unchanged.
+
+\subsection{Structure}
+\label{sec:pid_structure}
+A single loop on the pendulum angle cannot work: the transfer function (equation~\ref{eq:tf_up}) has a zero at $s = 0$, so the arm would drift. Two loops are added instead, a PD loop on the pendulum and a PID loop on the arm (Figure~\ref{fig:pid_loop}):
+\begin{equation}
+  d[k] = \underbrace{K_{p1}\,\hat\theta_1[k] + K_{d1}\,\hat{\dot\theta}_1[k]}_{\text{pendulum}}
+       + \underbrace{K_{p0}\,e_0[k] + K_{i0}\,T_s \sum_{j=k_c}^{k-1} e_0[j] + K_{d0}\,\hat{\dot\theta}_0[k]}_{\text{arm}},
+  \qquad e_0 = \hat\theta_0 - r ,
+  \label{eq:pid_law}
+\end{equation}
+with the observer state (section~\ref{sec:cu_impl}) and $k_c$ the period of the last integral reset. The velocities come from the observer, which predicts over the 9 to 15\,ms sensor lag; a Simulink derivative filter (50\,rad/s) would add lag and made the loop unstable (poles at $+17.9 \pm 60.6j\,\mathrm{rad/s}$). It also avoids a derivative spike when $r$ steps.
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[
+  blk/.style={draw, thick, rounded corners=2pt, fill=paper, align=center, font=\small, minimum height=0.62cm, minimum width=1.05cm},
+  sum/.style={draw, thick, circle, inner sep=0pt, minimum size=0.4cm, font=\scriptsize},
+  arr/.style={-{Stealth[length=2mm]}, thick},
+  lab/.style={font=\footnotesize}, x=1cm, y=1cm]
+  \node[blk, minimum height=4.6cm, minimum width=1.6cm, text width=1.4cm] (obs) at (0,-0.2) {Observer\\[3pt]\scriptsize section\\\ref{sec:cu_impl}};
+  % pendulum loop
+  \node[blk, draw=ink] (kp1) at (3.7,1.7) {$K_{p1}$};
+  \node[blk, draw=ink] (kd1) at (3.7,0.9) {$K_{d1}$};
+  \node[sum] (s1) at (5.1,1.3) {$+$};
+  \draw[arr] (0.8,1.7) -- node[lab, above, pos=.18] {$\hat\theta_1$} (kp1.west);
+  \draw[arr] (0.8,0.9) -- node[lab, above, pos=.18] {$\hat{\dot\theta}_1$} (kd1.west);
+  \draw[arr] (kp1.east) -| (s1.north);
+  \draw[arr] (kd1.east) -| (s1.south);
+  \node[lab, text=ink] at (3.7,2.25) {PD on the pendulum};
+  % arm loop
+  \node[sum] (e0) at (2.0,-0.5) {};
+  \node[blk, draw=silver] (kp0) at (3.7,-0.5) {$K_{p0}$};
+  \node[blk, draw=silver] (kd0) at (3.7,-1.3) {$K_{d0}$};
+  \node[blk, draw=silver, minimum width=1.5cm] (ki0) at (3.7,-2.15) {$K_{i0}\,\dfrac{T_s}{z-1}$};
+  \node[sum] (s0) at (5.1,-1.3) {$+$};
+  \draw[arr] (0.8,-0.5) -- node[lab, above, pos=.3] {$\hat\theta_0$} node[lab, above, pos=.93] {\scriptsize$+$} (e0.west);
+  \node[lab] (r) at (2.0,-1.45) {$r$};
+  \draw[arr] (r) -- node[lab, right, pos=.75] {\scriptsize$-$} (e0.south);
+  \draw[arr] (e0.east) -- node[lab, above, pos=.45] {$e_0$} (kp0.west);
+  \draw[arr] (2.6,-0.5) |- (ki0.west);
+  \draw[arr] (0.8,-1.3) -- node[lab, above, pos=.12] {$\hat{\dot\theta}_0$} (kd0.west);
+  \draw[arr] (kp0.east) -| (s0.north);
+  \draw[arr] (kd0.east) -- (s0.west);
+  \draw[arr] (ki0.east) -| (s0.south);
+  \node[lab, text=inksoft] at (3.7,0.05) {PID on the arm};
+  % total, supervisor, rig
+  \node[sum] (st) at (6.1,0) {$+$};
+  \draw[arr] (s1.east) -| node[lab, above, pos=.3] {$u_1$} (st.north);
+  \draw[arr] (s0.east) -| node[lab, below, pos=.3] {$u_0$} (st.south);
+  \node[blk, text width=2.05cm] (sup) at (8.1,0) {Supervisor\\[1pt]\scriptsize SwingUp,\\Stabilize, SafeStop};
+  \node[blk, text width=1.6cm, fill=silverlt] (rig) at (10.75,0) {Firmware,\\motor, arm,\\pendulum};
+  \draw[arr] (st.east) -- node[lab, above] {$d$} (sup.west);
+  \draw[arr] (sup.east) -- (rig.west);
+  % active -> reset of the arm integral
+  \draw[arr, rigred, dashed] (sup.south) |- (4.3,-2.95) -- node[lab, text=rigred, right, pos=.5] {\scriptsize reset} ($(ki0.south)+(0.6,0)$);
+  \node[lab, text=rigred, anchor=north] at (6.3,-2.98) {\scriptsize active: Stabilize one period ago (rising edge)};
+  % feedback paths
+  \draw[arr] (rig.south) |- (0,-3.75) -- node[lab, right, pos=.4] {} (obs.south);
+  \node[lab, anchor=north] at (5.1,-3.78) {measured $\theta_0$, $\theta_1$ (pendulum reading 9--15\,ms late)};
+  \draw[arr] (9.55,0) |- (0,2.85) -- (obs.north);
+  \node[lab, anchor=south] at (4.6,2.87) {duty sent, used to predict the state forward};
+\end{tikzpicture}
+\caption{Block diagram of the PID stabilizer: a PD loop on the pendulum angle and a PID loop on the arm angle, both acting on the state estimated by the observer, added into one duty cycle. The integral of the arm loop is reset when the supervisor has just entered Stabilize.}
+\label{fig:pid_loop}
+\end{figure}
+
+The block is \nolinkurl{stab_pid.slx} (Figure~\ref{fig:pid_slx}); the gains are in \texttt{ctrlP.pid} and \texttt{ctrlP.stab = 1} selects it.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.85\textwidth]{fig_pid_slx.pdf}
+\caption{The PID stabilizer in Simulink (\texttt{stab\_pid.slx}): the observer state \texttt{xh} is split into the two angles and the two velocities, the pendulum loop is the upper path and the arm loop with its resettable PI block the lower path.}
+\label{fig:pid_slx}
+\end{figure}
+
+\subsection{Starting Point from the LQR}
+\label{sec:pid_start}
+Without the integral, equation~\ref{eq:pid_law} is a linear function of the four states, like the LQR. Matching terms gives
+\begin{equation}
+  \therefore\; K_{p1} = -K_2 = 1.891, \quad K_{d1} = -K_4 = 0.1347, \quad K_{p0} = -K_1 = 0.1789, \quad K_{d0} = -K_3 = 0.1132 ,
+  \label{eq:pid_from_lqr}
+\end{equation}
+with $K$ of equation~\ref{eq:K_20261120}, so the loop has the LQR poles $-28.4 \pm 9.9j$ and $-5.0 \pm 1.9j\,\mathrm{rad/s}$. The arm gain is positive although an arm ahead of its reference is then pushed further ahead: this is the non-minimum-phase zero of the arm at $+12.0\,\mathrm{rad/s}$, since the arm can only return after the pendulum is tipped toward it.
+
+\subsection{Integral Action and Its Reset}
+\label{sec:pid_integral}
+The integral is on the arm. On the pendulum it would be cancelled by the zero at $s = 0$ and leave an eigenvalue at $z = 1$, so the arm could rest at any angle. With $K_{i0} = 0.1$ the poles are $-28.5 \pm 10.1j$, $-5.2$, $-3.8$ and $-0.8\,\mathrm{rad/s}$ (phase margin $62.1^\circ$, delay margin 35.5\,ms). Since the law is computed also during swing-up, the integral would wind up over an arm swing of $45^\circ$, so it is reset one period after each catch (signal \texttt{active}).
+
+\subsection{Tuning by Local Search}
+\label{sec:pid_tuning}
+The start gains left the pendulum $3.2^\circ$ off after 4\,s in the push test and the arm $16^\circ$ off its reference. The gains were tuned in the harness with the observer and the model with breakaway friction, by the cost
+\begin{equation}
+  J = \frac{\mathrm{ITAE}_{10} + \mathrm{ITAE}_{15}}{2} + w_a\, A + n_f ,
+  \label{eq:pid_cost}
+\end{equation}
+where $\mathrm{ITAE}_{10}$, $\mathrm{ITAE}_{15}$ are the push-test ITAE at a pendulum lag of 10 and 15\,ms, $A$ is the mean arm error in the arm step (radians), $w_a = 0.25$, and $n_f$ the number of failed push tests. Candidates also had to pass the swing-up at both lags, never trip, and keep the duty at its limit for less than 5\,\% of the time. The $5^\circ$ arm-step criterion was not required, since the arm sticks and slips without friction compensation (the LQR missed it by $9.1^\circ$). Each gain was multiplied by $s$ and $1/s$ in turn, keeping the first improvement, with $s$ reduced from 1.25 to 1.05 (\nolinkurl{pid_tune.m}).
+
+A search with only these constraints cut $J$ from 2.27 to 0.125 but raised $K_{p1}$ to 2.60 without more damping: fast poles at $-8.0 \pm 42.4j$ (damping 0.18), phase margin $17.5^\circ$, delay margin 7.6\,ms. The harness cannot show this, since its observer removes the modeled lag exactly, but a loop with a 6\,ms margin is what oscillated on the rig (section~\ref{sec:reid_lqr}). The search was therefore repeated with a phase margin of at least $45^\circ$ and a delay margin of at least 20\,ms. In Figure~\ref{fig:pid_tuning}, 11 of 66 candidates were accepted and $J$ fell from 2.27 to 0.144.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.8\textwidth]{fig_pid_tuning.pdf}
+\caption{Local search of the PID gains with the margin constraints: cost of equation~\ref{eq:pid_cost} of every candidate, with the best cost of the first search without the margin constraints for comparison (left), and the gains of the accepted steps relative to the starting gains of equation~\ref{eq:pid_from_lqr} (right).}
+\label{fig:pid_tuning}
+\end{figure}
+
+First $K_{p1}$ and $K_{d1}$ rose by 25\,\% each ($J = 0.29$), then $K_{i0}$ fell to 49\,\% of its start and $K_{d0}$ rose by 25\,\%. Seven cheaper candidates were rejected for margin; for example $K_{d0}$ raised a further 25\,\% gives an ITAE of 0.056 but margins of $14.9^\circ$ and 6.4\,ms. The final design sits on the margin boundary.
+
+\subsection{Final Design}
+\label{sec:pid_final}
+\begin{equation}
+  \boxed{K_{p1} = 2.60,\quad K_{d1} = 0.1531,\quad K_{p0} = 0.1789,\quad K_{i0} = 0.0488,\quad K_{d0} = 0.1415}
+  \label{eq:pid_final}
+\end{equation}
+
+\begin{table}[htbp]
+\centering
+\caption{Gains of the PID stabilizer: the LQR-equivalent start with the added arm integral, and the result of the local search.}
+\label{tab:pid_gains}
+\small
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+ & $K_{p1}$ & $K_{d1}$ & $K_{p0}$ & $K_{i0}$ & $K_{d0}$ \\
+ & [duty/rad] & [duty$\,$s/rad] & [duty/rad] & [duty/(rad$\,$s)] & [duty$\,$s/rad] \\
+\midrule
+Start (equation~\ref{eq:pid_from_lqr}) & 1.891 & 0.1347 & 0.1789 & 0.100 & 0.1132 \\
+Tuned (equation~\ref{eq:pid_final}) & 2.60 & 0.1531 & 0.1789 & 0.0488 & 0.1415 \\
+\bottomrule
+\end{tabular}
+\end{table}
+\begin{table}[htbp]
+\centering
+\caption{Starting gains, tuned gains and the LQR of section~\ref{sec:cu_lqr} in the harness, with a pendulum sensor lag of 10\,ms and 15\,ms. The pendulum values of the push are taken after the tap at 2\,s, the arm error is the mean $|\theta_0 - r|$ of the arm step from 1\,s after each reference step.}
+\label{tab:pid_results}
+\small
+\begin{tabular}{@{}lcccccc@{}}
+\toprule
+ & \multicolumn{2}{c}{PID, starting gains} & \multicolumn{2}{c}{PID, tuned gains} & \multicolumn{2}{c}{LQR} \\
+\cmidrule(lr){2-3} \cmidrule(lr){4-5} \cmidrule(lr){6-7}
+Pendulum sensor lag & 10\,ms & 15\,ms & 10\,ms & 15\,ms & 10\,ms & 15\,ms \\
+\midrule
+Push: ITAE [rad\,s$^2$] & 0.202 & 0.187 & 0.081 & 0.080 & 0.163 & 0.137 \\
+Push: largest $|\theta_1|$ & $6.4^\circ$ & $7.6^\circ$ & $3.6^\circ$ & $4.0^\circ$ & $6.0^\circ$ & $6.3^\circ$ \\
+Push: largest $|\theta_1|$ after 4\,s & $3.17^\circ$ & $3.33^\circ$ & $2.05^\circ$ & $2.19^\circ$ & $2.71^\circ$ & $2.85^\circ$ \\
+Push test passed & no & no & yes & yes & yes & yes \\
+Swing-up: catch [s] & 1.81 & 1.40 & 1.81 & 1.40 & 1.81 & 1.40 \\
+Swing-up: largest $|\theta_1|$, last 3\,s & $3.1^\circ$ & $3.4^\circ$ & $2.1^\circ$ & $2.3^\circ$ & $2.7^\circ$ & $2.8^\circ$ \\
+Swing-up: peak current [A] & 0.80 & 0.82 & 1.43 & 0.82 & 0.80 & 0.82 \\
+Arm step: mean arm error & $16.4^\circ$ & $16.2^\circ$ & $14.6^\circ$ & $14.7^\circ$ & $14.6^\circ$ & $15.1^\circ$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The poles are $-24.6 \pm 34.0j$, $-5.2$, $-2.3$ and $-0.33\,\mathrm{rad/s}$ (pendulum pair damping 0.59, was 0.94), with phase margin $49.3^\circ$, delay margin 21.6\,ms, and a gain range of 0.31 to 20 (gain margins of $-10.2$ and $+26\,$dB). Table~\ref{tab:pid_results} and Figure~\ref{fig:pid_push} compare the tuned design with the start gains and the LQR. The push-test ITAE falls from 0.202 to 0.081\,rad\,s$^2$ (nominal lag) and from 0.187 to 0.080 (15\,ms), about half of the LQR (0.163, 0.137). The pendulum leans $3.6^\circ$ after the tap against $6.0^\circ$ for the LQR and is within $2.19^\circ$ after 4\,s. The duty never reached its limit.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.8\textwidth]{fig_pid_push.pdf}
+\caption{Push test with the starting PID gains, the LQR and the tuned PID gains, for a pendulum sensor lag of 10\,ms (left) and 15\,ms (right): pendulum angle, arm angle and duty cycle. The tap is applied at 2\,s, and the shaded band is the $\pm 3^\circ$ criterion after 4\,s.}
+\label{fig:pid_push}
+\end{figure}
+
+With the same swing-up, the catch is at 1.81\,s (Figure~\ref{fig:pid_swingup}) and the PID holds $2.1^\circ$ against $2.7^\circ$. The stiffer loop draws 1.43\,A at the catch against 0.80\,A, for 8\,ms. The arm is not held better: its mean error is $14.6^\circ$ for both, since the weakened integral cannot remove the stick-slip. Varying each gain between 0.6 and 1.6 times its value, the push test passed for all gains except $K_{d0}$, which fails at 0.6 and is unstable at 1.6 (poles $+14.1 \pm 43.4j$), so $K_{d0}$ needs the most care on the rig. On 10 plants drawn from twice the standard errors the tuned PID passed 9, like the LQR (the same plant failed), while the start gains passed one.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.8\textwidth]{fig_pid_swingup.pdf}
+\caption{Swing-up from the hanging rest with the energy law of section~\ref{sec:swingup} and the catch by the tuned PID, nominal model and 10\,ms lag: pendulum angle (zero upright), arm angle and duty cycle. The dashed line marks the hand-over.}
+\label{fig:pid_swingup}
+\end{figure}
+
+%======================================================================
+\section{Pole-Placement Controller Design}
+\label{sec:pp}
+%======================================================================
+The third stabilizer required by the brief places the closed-loop poles directly from transient specifications, instead of weighting a cost as the LQR does. It occupies the slot \texttt{stab\_pole\_placement.slx} of the hybrid template (section~\ref{sec:harness_ctrl}), uses the same observer state and the same law form as the LQR, $d[k] = -K(\hat{\mathbf{x}}[k] - [r\ 0\ 0\ 0]^T)$, and is selected by \texttt{ctrlP.stab = 2}. The swing-up and the supervisor are unchanged.
+
+\subsection{Poles from the Transient Specifications}
+\label{sec:pp_specs}
+Since the controllability matrix has full rank (section~\ref{sec:stability}), any set of four closed-loop poles can be reached by state feedback. Two of them are chosen as a dominant complex pair that gives the pendulum a second-order response with a required overshoot $M_p$ and 2\,\% settling time $t_s$. For a second-order system~\cite{ogata},
+\begin{equation}
+  \zeta = \frac{-\ln M_p}{\sqrt{\pi^2 + \ln^2 M_p}}, \qquad \sigma = \zeta\omega_n = \frac{4}{t_s}, \qquad \omega_d = \sigma\,\frac{\sqrt{1 - \zeta^2}}{\zeta}, \qquad s_{1,2} = -\sigma \pm j\omega_d ,
+  \label{eq:pp_specs}
+\end{equation}
+where $\zeta$ is the damping ratio, $\omega_n$ the natural frequency and $\omega_d$ the damped frequency. The other two poles must be faster than the pair or lie where they cost little control effort. Since the controller acts every $T_s = 4\,\mathrm{ms}$ on the discrete model of equation~\ref{eq:lqr_disc}, each continuous pole is mapped to $z_i = e^{s_i T_s}$, and the gain that makes $\Phi - \Gamma K$ have these eigenvalues is computed with \texttt{place} (Ackermann's formula for a single input~\cite{ogata}):
+\begin{equation}
+  \det\left(zI - \Phi + \Gamma K\right) = \prod_{i=1}^{4} \left(z - e^{s_i T_s}\right) .
+  \label{eq:pp_place}
+\end{equation}
+Every candidate was then checked by the same linear measures as the LQR (phase margin, delay margin of equation~\ref{eq:delaymargin}, the peak duty for a $5^\circ$ lean) and by the harness tests at 10 and 15\,ms of pendulum lag (\nolinkurl{pp_tune.m}).
+
+\subsection{Design Iterations}
+\label{sec:pp_iter}
+The first specification, 10\,\% overshoot and 0.15\,s settling, asks for a pendulum faster than the LQR. Table~\ref{tab:pp_cases} shows what it costs. With the two remaining poles at the open-loop stable pole ($-33.5\,\mathrm{rad/s}$, kept so that the controller does not have to move it) and four times the mirror of the unstable pole (case A), a $5^\circ$ lean already asks for 2.35 times the full duty, and the delay margin of 9.8\,ms is below the 9 to 15\,ms lag of the rig; faster extra poles (case B) are worse. Lowering the fourth pole to 1.5 times the mirror ($-18.19\,\mathrm{rad/s}$, case C0) halves the gains but still leaves 12.1\,ms. Relaxing the specification step by step showed that a lower overshoot at a similar settling time raises the damping and therefore the margin, while a lower overshoot with a longer settling time mainly lowers the gains. The first case that passed every harness test at 15\,ms lag was 2\,\%, 0.23\,s, and 0.5\,\%, 0.22\,s (case C5) was the best of the sweep.
+
+\begin{table}[htbp]
+\centering
+\caption{Pole-placement design cases on the model of 2026-11-20 (\nolinkurl{pp_tune.m}). Peak duty for a $5^\circ$ lean of the linear loop; the harness column counts the balance, push and swing-up tests passed at 10 and 15\,ms of pendulum lag (6 tests).}
+\label{tab:pp_cases}
+\footnotesize\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{@{}llllccc@{}}
+\toprule
+Case & $M_p$, $t_s$ & Extra poles [rad/s] & $K$ & PM, DM & Duty, $5^\circ$ & Harness \\
+\midrule
+A & 10\,\%, 0.15\,s & $-33.5$, $-48.5$ & $[-19.9,\ -26.9,\ -1.73,\ -1.66]$ & $51.4^\circ$, 9.8\,ms & 2.35 & 2/6 \\
+B & 10\,\%, 0.15\,s & $-106.7$, $-133.3$ & $[-129,\ -143,\ -6.73,\ -6.25]$ & $48.0^\circ$, 4.3\,ms & 12.45 & 0/6 \\
+C0 & 10\,\%, 0.15\,s & $-33.5$, $-18.19$ & $[-7.93,\ -13.3,\ -0.985,\ -0.957]$ & $49.2^\circ$, 12.1\,ms & 1.16 & 3/6 \\
+C2 & 2\,\%, 0.23\,s & $-33.5$, $-18.19$ & $[-2.01,\ -5.09,\ -0.367,\ -0.381]$ & $57.4^\circ$, 20.4\,ms & 0.44 & 6/6 \\
+C5 & 0.5\,\%, 0.22\,s & $-33.5$, $-18.19$ & $[-1.80,\ -4.91,\ -0.353,\ -0.370]$ & $59.1^\circ$, 20.6\,ms & 0.43 & 6/6 \\
+\textbf{Final} & \textbf{0.5\,\%, 0.22\,s} & $\mathbf{-33.5}$, $\mathbf{-5}$ & $\mathbf{[-0.509,\ -2.758,\ -0.201,\ -0.221]}$ & $\mathbf{59.3^\circ}$, \textbf{27.1\,ms} & \textbf{0.24} & \textbf{6/6} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Case C5 passed every harness test, but on the rig (21 November, swing-up by the energy law) it saturated at the catch, where the arm arrives at about $370^\circ$/s and the law asked for up to 8.5 times the full duty, and it fell twice; balancing alone held a 2.5 to 3\,Hz wobble of 6 to $8^\circ$ rms and was lost after 6 to 17\,s. Its arm gain is ten times that of the LQR. The harness has no play in the shaft coupling, so its delay margin overstates the robustness of such a stiff arm loop. The dominant pair was therefore kept and only the fourth pole was moved from $-18.19$ to $-5\,\mathrm{rad/s}$, a slow arm pole like the slow pair of the LQR.
+
+\subsection{Final Design}
+\label{sec:pp_final}
+The closed-loop poles are
+\begin{equation}
+  s = -18.18 \pm 10.78j,\quad -33.50,\quad -5.00\ \mathrm{rad/s} \qquad (\zeta = 0.860,\ \omega_n = 21.1\,\mathrm{rad/s}),
+  \label{eq:pp_poles}
+\end{equation}
+and equation~\ref{eq:pp_place} gives
+\begin{equation}
+  \therefore\;\boxed{K = \begin{bmatrix} -0.509 & -2.758 & -0.2008 & -0.2212 \end{bmatrix}}
+  \label{eq:K_pp}
+\end{equation}
+(duty output, angles in radians). The loop broken at the duty has a phase margin of $59.3^\circ$ at 38.3\,rad/s, a delay margin of \textbf{27.1\,ms} and gain margins of $-11.1$ and $+22.2$\,dB. A $5^\circ$ lean asks for 24\,\% duty and a $10^\circ$ arm step settles in 0.88\,s without overshoot in the linear loop. Compared with the LQR of equation~\ref{eq:K_20261120}, the pendulum gains are about 1.5 times and the arm gain 2.8 times larger, so the arm is held more firmly. Figure~\ref{fig:pp_poles} places the poles of the three stabilizers: the PID has the fastest and least damped pendulum pair, the LQR the slowest arm, and pole placement sits between them with the dominant pair set by equation~\ref{eq:pp_specs}.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.8\textwidth]{fig_pp_poles.pdf}
+\caption{Open-loop poles of the upright model of 2026-11-20 and the closed-loop poles (linear loop, state measured) of the LQR (equation~\ref{eq:K_20261120}), the tuned PID (equation~\ref{eq:pid_final}) and the two pole-placement designs.}
+\label{fig:pp_poles}
+\end{figure}
+
+In the harness (model of 2026-11-20, observer, 10\,ms lag) the final design passes the balance, push and swing-up tests at both lags, with a push ITAE of 0.142 and 0.099\,rad\,s$^2$ at 10 and 15\,ms, between the tuned PID (0.081, 0.080) and the LQR (0.163, 0.137). It is the only stabilizer that passes the $45^\circ$ arm step (arm rise time 0.22\,s, overshoot 15.8\,\%), because its arm gain is the largest.
+
+\subsection{Results on the Hardware}
+\label{sec:pp_rig}
+With the learned swing-up of section~\ref{sec:rl} (firmware 1.18, 12 December 2026), ten runs caught the pendulum after 0.38 to 0.74\,s and nine of them held it to the end of the run; in the tenth the pendulum fell over at the catch, with the arm at $99^\circ$. Over the last 5\,s of balance of the nine runs (Table~\ref{tab:rig_balance}) the pendulum stayed within 1.0 to $3.4^\circ$ rms (median $2.0^\circ$), the duty never reached its limit and the current was 0.29 to 0.39\,A rms. The arm stayed 3 to $8^\circ$ from center on average, against about $15^\circ$ for the PID of the same session, which shows the stiffer arm loop. The catch is harsher than with the PID: overshoot past upright of 25 to 93\,\% of the hand-over angle (median 62\,\% against 35\,\%) and the arm reaching 32 to $72^\circ$. On 17 December two swing-ups with the energy law and pole-placement balance caught after 1.78 and 1.86\,s and balanced for the whole run (14 and 15\,s).
+
+\subsection{Limitations}
+\begin{enumerate}
+  \item The specifications of equation~\ref{eq:pp_specs} hold for the dominant pair of a second-order system; the extra poles, the zeros of the plant and the observer change the actual overshoot and settling time.
+  \item The fourth pole was chosen on the rig after a failure, not from a specification, and the worst cases of sections~\ref{sec:lqr_corners} and~\ref{sec:su_corners} were not repeated with this design.
+  \item The rig results rest on ten runs of one session and two of another.
+\end{enumerate}
+
+%======================================================================
+\section{Controller Comparison}
+\label{sec:ctrl_compare}
+%======================================================================
+The three stabilizers of the brief are compared first in the harness, where every controller sees the same plant, lag and disturbance, and then on the rig, where they ran onboard with the same observer and supervisor.
+
+\subsection{Simulation}
+\label{sec:cmp_sim}
+Table~\ref{tab:cmp_sim} gives the metrics of the brief for the final PID (equation~\ref{eq:pid_final}), pole placement (equation~\ref{eq:K_pp}) and LQR (equation~\ref{eq:K_20261120}), each with the observer, on the model of 2026-11-20 with 10\,ms of pendulum lag. The standardized disturbance is the push test (Table~\ref{tab:harness_tests}).
+
+\begin{table}[htbp]
+\centering
+\caption{The three stabilizers in the harness (model of 2026-11-20, observer, 10\,ms pendulum lag unless stated). Push metrics from the tap at 2\,s; settling into a $1^\circ$ band; steady-state errors are the mean $|\theta_1|$ and $|\theta_0 - r|$ over the last second; margins of the linear loop broken at the duty.}
+\label{tab:cmp_sim}
+\small
+\begin{tabular}{@{}llccc@{}}
+\toprule
+ & Metric & PID & Pole placement & LQR \\
+\midrule
+Push & largest $|\theta_1|$, peak time & $3.6^\circ$, 0.06\,s & $6.8^\circ$, 0.17\,s & $6.0^\circ$, 0.20\,s \\
+ & settling time & 2.87\,s & 3.97\,s & $> 4$\,s \\
+ & IAE [rad\,s], ISE [rad$^2$\,s] & 0.048, 0.0010 & 0.087, 0.0033 & 0.100, 0.0041 \\
+ & ITAE [rad\,s$^2$], 10 / 15\,ms lag & \textbf{0.081} / 0.080 & 0.142 / 0.099 & 0.163 / 0.137 \\
+ & steady-state $|\theta_1|$, $|\theta_0 - r|$ & $0.4^\circ$, $11.2^\circ$ & $1.0^\circ$, $4.4^\circ$ & $1.1^\circ$, $13.6^\circ$ \\
+ & peak / rms duty, at limit & 0.23 / 0.081, 0\,\% & 0.29 / 0.079, 0\,\% & 0.28 / 0.095, 0\,\% \\
+ & peak current & 0.78\,A & 0.90\,A & 0.72\,A \\
+Arm step & rise time, overshoot & 0.35\,s, 48\,\% & 0.22\,s, 16\,\% & 0.24\,s, 42\,\% \\
+ & test passed & no & \textbf{yes} & no \\
+Swing-up & catch, peak current & 1.81\,s, 1.43\,A & 1.81\,s, 0.82\,A & 1.81\,s, 0.80\,A \\
+Margins & phase, delay & $49.3^\circ$, 21.6\,ms & $59.3^\circ$, 27.1\,ms & $62.0^\circ$, 35.4\,ms \\
+Robustness & push passed, 10 perturbed plants & 9/10 & 8/10 & 9/10 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The PID rejects the push best: half the ITAE of the LQR with the smallest deviation, because its pendulum loop is the stiffest (Figure~\ref{fig:pp_poles}), at the cost of the smallest margins. Pole placement holds the arm best, with the only passing arm step and the smallest arm error, since its arm gain is 2.8 times that of the LQR. The LQR has the largest margins and the smallest current but recovers slowest. None of them saturated the duty.
+
+\subsection{Rig}
+\label{sec:cmp_rig}
+All onboard runs on the rig ($T_s = 4\,\mathrm{ms}$, swing-up, catch, balance) are compared with the same metrics from \nolinkurl{rig_metrics.py}: capture time (start of swing-up to the first Stabilize period), overshoot (largest swing of $\theta_1$ past upright in the first 1.5\,s after hand-over, in \% of the hand-over angle), arm peak in the same window, and over the last 5\,s of balance the rms of $\theta_1$, the arm offset $|\bar\theta_0|$ and the rms current. Settling means $|\theta_1|$ within $5^\circ$ for 1\,s. The groups are: LQR before the retune (firmware 1.11, 3 runs); LQR with observer (1.12, 5 runs, full, half or no friction compensation); LQR firmware 1.13 (1); first PID (2); LQI, the LQR with a jointly designed arm integral (2); and the tuned PID of section~\ref{sec:pid_final} (1). Three runs are excluded (a pendulum held by hand, a SafeStop after a marginal catch, and unpowered runs). Figure~\ref{fig:rig_groups} gives the group means with the smallest and largest run as whiskers; the pole-placement runs of section~\ref{sec:pp_rig} used the later learned swing-up and are listed in Table~\ref{tab:rig_balance}.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.8\textwidth]{fig_rig_groups.pdf}
+\caption{Controllers on the rig: group mean with range (whiskers; single runs have none). Red: LQR with filtered differences; slate: LQR with observer; graphite: PID and LQI.}
+\label{fig:rig_groups}
+\end{figure}
+
+Before the retune the duty sat at its limit 48\,\% of the time (duty rms 0.71); with the observer it never did (duty rms about 0.1). Settling after the catch is 0.26\,s for the tuned PID, 0.38\,s for the first PID, 0.75\,s for the LQI and 0.5 to 0.7\,s for the LQR with observer.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.8\textwidth]{fig_rig_balance.pdf}
+\caption{Balance on the rig after the catch: pendulum angle, arm angle and duty for the LQR before the retune (duty at its limit about half the time), the LQR with the observer, and the tuned PID with manual pushes.}
+\label{fig:rig_balance}
+\end{figure}
+
+The stabilizers ran on the rig with firmware 1.13 onboard at 4\,ms, with the model observer, the 2026-11-20 model and friction compensation off, each after the swing-up. Table~\ref{tab:rig_balance} compares runs without pushes and Table~\ref{tab:rig_push} runs with 3 to 4 manual taps on the pendulum (about $10^\circ$ to $22^\circ$). Two values separated by a slash are two runs.
+
+\begin{table}[htbp]
+\centering
+\caption{Balance without pushes on the rig. LQR: $K$ of section~\ref{sec:cu_lqr}. First PID: LQR gains with $K_{i0}=0.1$ and no integrator reset. LQI: the LQR with the arm integral designed jointly ($K_{p0}=0.1983$, $K_{p1}=1.9273$, $K_{d0}=0.1163$, $K_{d1}=0.1377$, $K_{i0}=0.0468$). Tuned PID: section~\ref{sec:pid}. Pole placement: section~\ref{sec:pp}, after the learned swing-up (firmware 1.18, 12 December), median and range of the nine runs that held.}
+\label{tab:rig_balance}
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}lcccccc@{}}
+\toprule
+Controller & Pend.\ rms & Arm mean & Overshoot & Settling & Arm peak & Current rms \\
+\midrule
+LQR & $1.48^\circ$ & $-14.7^\circ$ & 79\,\% & 0.51\,s & $74^\circ$ & 0.27\,A \\
+First PID (2 runs) & 1.56 / $1.77^\circ$ & $-1.2$ / $-1.5^\circ$ & 36 / 26\,\% & 0.39 / 0.36\,s & 44 / $37^\circ$ & 0.29\,A \\
+LQI (2 runs) & 1.32 / $1.83^\circ$ & $+0.5$ / $-2.5^\circ$ & 24 / 55\,\% & 0.98 / 0.52\,s & 33 / $59^\circ$ & 0.33 / 0.27\,A \\
+Tuned PID & $1.17^\circ$ & $-3.6^\circ$ & 32\,\% & 0.26\,s & $30^\circ$ & 0.28\,A \\
+Pole placement (9 runs) & $2.0^\circ$ (1.0--3.4) & $+6.3^\circ$ (3.4--8.2) & 62\,\% (25--93) & 0.54\,s (0.43--4.4) & $63^\circ$ (32--72) & 0.32\,A \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Table~\ref{tab:cc_push} lists the runs with pushes separately, since pushes dominate their last 5\,s. The three runs before the retune are not in it: with the filtered differences the pendulum oscillated at about $5^\circ$ rms with the duty at its limit, so the excursions above $9^\circ$ found there are the oscillation, not pushes. The first run in the table, a retuned run with half friction compensation, shows 3 excursions in a 2.9\,Hz wobble and is included for completeness.
+
+\begin{table}[htbp]
+\centering
+\caption{Runs with pushes on the pendulum: excursions above $9^\circ$, time until back within $5^\circ$ and outcome. The balance duration is the time in the Stabilize state.}
+\label{tab:cc_push}
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}p{0.17\textwidth}cp{0.14\textwidth}p{0.25\textwidth}cc@{}}
+\toprule
+Run & Excursions & Peaks [$^\circ$] & Recovery time [s] & Outcome & Balance [s] \\
+\midrule
+LQR with observer, half comp.\ & 3 & 13.5, 13.4, 9.4 & 0.36, 0.52, lost & lost & 13.6 \\
+First PID & 4 & 16.5 to 19.3 & none within the run, the 4th lost & lost & 8.2 \\
+LQI & 11 & 9.4 to 25.4 & 3.26, 1.67, 1.90, 0.19, then none (6 excursions), the 11th lost & lost & 23.0 \\
+Tuned PID & 4 & 15.2, 10.0, 13.6, 15.7 & 9.42, 4.70, 1.96, 0.18 & kept & 27.8 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[htbp]
+\centering
+\caption{Manual pushes on the pendulum during balance on the rig (30\,s runs).}
+\label{tab:rig_push}
+\small
+\begin{tabular}{@{}lp{0.43\textwidth}p{0.27\textwidth}@{}}
+\toprule
+Controller & Pushes (peak) & Outcome \\
+\midrule
+LQR & 3 recovered ($11^\circ$ to $15^\circ$, back within $5^\circ$ in 0.2 to 0.8\,s) & lost to a $45^\circ$ push \\
+First PID & 4 pushes of $16^\circ$ to $19^\circ$, never back within $5^\circ$ & lost after 6.5\,s of balance \\
+LQI & 4 recovered ($22^\circ$, $19.5^\circ$, $16^\circ$, $13^\circ$; back within $5^\circ$ in 3.3, 1.7, 1.9, 0.2\,s), then continued agitation & lost after about 22\,s \\
+Tuned PID & 4 pushes of $10^\circ$ to $16^\circ$, all recovered (the last one back within $5^\circ$ in 0.18\,s, $0.96^\circ$ rms afterwards) & balanced to the end (27.8\,s), never at the duty limit \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The tuned PID gave the steadiest balance, the fastest settling and the smallest arm swing at the catch, kept the arm centered and survived all the pushes. The integrator reset at the catch and the retuned gains fixed the poor push recovery of the first PID. The LQR leaves the arm about $15^\circ$ off center, because the pendulum sensor reads $+0.7^\circ$ to $+1^\circ$ at upright and the gain ratio multiplies this offset; the variants with an arm integral remove it, and pole placement reduces it with its stiffer arm loop. A controller with an arm integral winds up while static friction holds the arm (in one run the duty rose from 4.5 to 9.4\,\% in 12\,s with the arm held), so an integral limit is advisable.
+
+\subsection{Discussion}
+\label{sec:cc_discussion}
+\begin{enumerate}
+  \item \emph{Steadiness.} Tuned PID $1.19^\circ$ rms, other controllers with the observer $1.5^\circ$ to $2.0^\circ$, LQR before the retune $5.2^\circ$. The duty rms (0.08 to 0.12) and current (0.27 to 0.32\,A) are the same for all with the observer, so the differences cost no extra effort.
+  \item \emph{Observer.} Before the retune the LQR lag margin (about 6\,ms) was below the 9 to 15\,ms pendulum lag, and the loop oscillated at the duty limit half of the time (1.6\,A). With the observer the same law holds $1^\circ$ to $2^\circ$ at 0.3\,A. It does not help the catch: capture takes 1.4 to 2.3\,s against 0.83\,s, and the LQR overshoot stays at 38 to 92\,\%.
+  \item \emph{Catch.} Controllers with an arm integral catch more gently: overshoot 24 to 55\,\% (LQI), 26 to 36\,\% (first PID), 32\,\% (tuned PID) against 38 to 92\,\% (LQR) and 25 to 93\,\% (pole placement); arm peak $30^\circ$ to $59^\circ$ against $39^\circ$ to $90^\circ$. Capture time belongs to the swing-up, not the stabilizer; section~\ref{sec:rl} shortens it to 0.4 to 1\,s.
+  \item \emph{Arm centering.} The LQR leaves the arm $5^\circ$ to $20^\circ$ off, since the $+1^\circ$ sensor offset is multiplied by the gain ratio. Integral action reduces it to $3.9^\circ$ to $7.1^\circ$, and pole placement to 3 to $8^\circ$ without an integral. The arm still wanders by $13^\circ$ to $18^\circ$ (standard deviation) because friction makes it stick and slip.
+  \item \emph{Pushes.} Only the tuned PID kept the pendulum through all 4 pushes ($10^\circ$ to $16^\circ$). The first PID lost it after 8.2\,s and the LQI after 23\,s. The integral reset at the catch is what separates the first and the tuned PID.
+  \item \emph{Simulation against rig.} The harness ranks the push rejection PID, pole placement, LQR (Table~\ref{tab:cmp_sim}), and the rig agrees for the PID and the LQR. Pole placement, which passed every harness test in its first stiff form, failed on the rig until its arm pole was slowed; the harness has no shaft play, so it overrates stiff arm loops and friction compensation (sections~\ref{sec:cu_rig} and~\ref{sec:pp_iter}). The observer, the swing-up and the PID transferred to the rig as simulated.
+  \item \emph{Caveats.} One to ten runs per group. Differences below the run-to-run spread ($0.1^\circ$ to $1^\circ$ rms) are not established, and the pushes are manual taps of unequal strength, so the push runs show which controller survived, not a ranking. No integral controller has an anti-windup limit yet.
+\end{enumerate}
+

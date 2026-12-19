@@ -1,0 +1,114 @@
+%======================================================================
+\part{Software and Tools}
+
+\section{Desktop Application}
+\label{sec:app}
+%======================================================================
+All measurements and all models of sections~\ref{sec:estimation} and~\ref{sec:reid} came from one program, Furuta Lab (Python, PySide6; \texttt{python desktop/main.py}; manual \nolinkurl{docs/FURUTA_LAB.md}).
+
+\subsection{Purpose and Operating Modes}
+It connects to the ESP32-S3 over the FTDI USB-serial bridge (460\,800 baud, \nolinkurl{protocol/SPEC.md}) and does three things: records and analyzes sensor data and identifies the plant; starts and records the onboard controllers; and shows the rig next to its models as a 3D twin. In onboard mode it only starts the run, renews the heartbeat and records. In hardware-in-the-loop mode it passes the duty from MATLAB to the firmware (section~\ref{sec:app_hil}). The firmware streams 50, 100 or 250 records per second; open-loop experiments are uploaded as finite segments that the firmware executes.
+
+It is also the real-time dashboard of the brief: during a run the Onboard control page plots $\theta_1$, $\theta_0$, the duty $u$, the current and the velocities live, shows the active hybrid state (SwingUp, Stabilize or SafeStop, carried in every telemetry record) as a colored badge, and can show the 3D twin in place of the plots, so the signals, the state and the animated rig are seen together (Figure~\ref{fig:dashboard}).
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth]{fig_dashboard.png}
+\caption{Furuta Lab during an onboard run (learned swing-up with PID balance): the run settings and the live values of $\theta_0$, $\theta_1$, the duty and the current with the active hybrid state (Stabilize) on the left, and the digital twin posed from the same stream on the right.}
+\label{fig:dashboard}
+\end{figure}
+
+\subsection{Architecture}
+Three threads keep acquisition and the stop function independent of the interface and MATLAB: the interface thread; a serial thread that alone owns the port, renews the heartbeat every 80\,ms, polls the status every 0.5\,s and buffers the last 60\,000 records; and a worker thread for one job at a time. MATLAB, used only for an optional speed-model fit, is a separate process.
+
+\begin{table}[htbp]
+\centering
+\caption{Modules of the application (\nolinkurl{desktop/furuta_lab/}).}
+\label{tab:app_modules}
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}p{5.4cm}p{9.4cm}@{}}
+\toprule
+Module & Role \\
+\midrule
+\texttt{app.py} & main window, tabs, task handling, interlock for powered runs \\
+\texttt{device.py}, \texttt{wire.py} & serial link, session, commands, heartbeat, capture download; COBS framing, CRC-32, record types \\
+\texttt{backend.py} & run and capture files, MATLAB jobs \\
+\texttt{signals.py}, \texttt{viewer.py}, \texttt{analysis.py} & unit conversion, smoothing, plots, noise and filter analysis, dead zone \\
+\texttt{estimate\_page.py}, \texttt{estimation.py} & guided identification, steps~0 to~9, and its numerical code \\
+\texttt{simbench.py} & simulated rig for tests and synthetic sessions \\
+\texttt{onboard\_page.py} & onboard controller: readiness, knobs, start, summary \\
+\texttt{twin\_page.py}, \texttt{twin\_core.py}, \texttt{twin\_view.py} & twin: page, kinematics and ghosts, 3D view \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Pages}
+\begin{enumerate}
+  \item \emph{Live \& recordings}: live signals, recording, and the three references (arm center, pendulum down, current zero).
+  \item \emph{Still noise \& filters}: noise spectrum at rest and filter comparison by noise and delay.
+  \item \emph{Motor tests}: marking the safe travel, commissioning the limits, and finite experiments such as the breakaway pulses.
+  \item \emph{Parameter estimation}: the chain of sections~\ref{sec:estmodels} and~\ref{sec:estimation} as ten guided steps, with a session that marks a step outdated when its inputs change and exports the MATLAB model files.
+  \item \emph{Onboard control}: swing-up with PID, pole-placement or LQR balance, or balance only (sections~\ref{sec:lqr_impl}, \ref{sec:su_impl}, \ref{sec:pid} and~\ref{sec:pp}), the learned swing-up (section~\ref{sec:rl}), a readiness checklist, controller periods of 4, 2 or 1\,ms, limits (duty, current trip, current limit) and a table of parameters changeable in device RAM. A preset menu sets controller, period, duty ceiling and current limit at once: ``Fastest'' (learned, ceiling 0.9, 2\,A limit), ``Fastest at small PWM'' (learned, ceiling 0.5) and ``Regular'' (energy law, ceiling 0.5).
+  \item \emph{Digital twin}: the rig in 3D from the live stream or a recording, with ghosts of the identified model (driven by the applied duty), of the model re-synchronized every 0.2\,s, of the observer (section~\ref{sec:cu_impl}) and of the model with its own controller copy. It forwards poses to the Unreal twin (section~\ref{sec:twin}) and can receive poses from MATLAB.
+  \item \emph{Setup \& guide}: encoder scale, device details, fault clearing, and storing the profile.
+\end{enumerate}
+
+\subsection{Link to MATLAB (Hardware in the Loop)}
+\label{sec:app_hil}
+Firmware 1.16 has a host mode. MATLAB sends one duty per period over UDP (ports 47001 and 47002) to \nolinkurl{hil_bridge.py}, which forwards it to the ESP32; the sensor records return the same way. If no duty arrives within 50\,ms the firmware stops the motor and latches \texttt{HOST\_TIMEOUT}, and its travel and current trips stay active. The MATLAB side (\nolinkurl{matlab/hil/}) has the link class, an observer copy, a port of the learned network and a simulated rig for tests; the Hardware variant of the harness (section~\ref{sec:harness_structure}) uses the same bridge to run the Simulink controller with its Stateflow supervisor against the rig; its first swing-up on the rig caught the pendulum after 4.6\,s and balanced it (section~\ref{sec:harness_structure}). At Run the twin window of section~\ref{sec:twin} opens as well. A link test on the rig gave 1\,401 duty packets with no gap at 232\,Hz and 0.8\,ms mean calculation time. The test controller, the energy law in MATLAB, stalled the arm at $53^\circ$ with a duty of 0.097, below the breakaway, like the onboard energy law that day (section~\ref{sec:rl}).
+
+\subsection{Safety}
+A powered run starts only if the device is connected and disarmed, ``12\,V connected -- allow motion'' is ticked (unticked at every start; unticking sends stop), the arm is centered, and maximum duty and travel are nonzero. A longer or stronger sequence than the limits is refused. The firmware enforces its own limits regardless of the computer: the 300\,ms heartbeat, the travel limit, the current trip, plausibility checks of the current and pendulum readings, clipping and slew limiting, and the run length. In onboard mode the supervisor also stops at SafeStop ($122^\circ$) or, in balance-only mode, when the pendulum leaves the catch region. Faults latch until cleared, and the Stop button and unticking the 12\,V box act as the emergency stop. Before a powered run the center rod is removed, 12\,V is on and the area is clear.
+
+\subsection{Data Format and Tests}
+A recording is a folder in \nolinkurl{data/runs} named by start time, with \nolinkurl{manifest.json} (profile, status, metadata, controller settings) and \nolinkurl{samples.bin} (88-byte records); onboard runs also keep the 500\,Hz firmware capture and 2\,kHz current. Estimation sessions are in \nolinkurl{data/estimation}. The program is tested without hardware by 46 unit tests (offscreen Qt) that check the wire format against firmware golden vectors, recovery from damaged frames, the noise analysis, the estimation chain on synthetic data, the interlocks, the onboard page and the twin ghosts replaying recorded runs.
+
+%======================================================================
+\section{Digital Twin}
+\label{sec:twin}
+%======================================================================
+The plots of the previous sections show the angles of a run but not how the rig looks while it moves. To see the real rig and the identified model move side by side, two twins draw the CAD bodies of the Simscape plant (housing, arm, pendulum, about 51\,000 triangles, exported once by \nolinkurl{export_twin_meshes.m} with the position and axis of the pendulum joint): the Furuta Lab twin (Qt Quick 3D) and an Unreal Engine 5.3 twin (\nolinkurl{twin/}).
+
+\subsection{Structure}
+\emph{Furuta Lab twin.} In the Digital twin page of the application the solid rig is posed on every display frame from the newest record of the serial stream, with no network hop (Figure~\ref{fig:dashboard}). The translucent cyan ghost is the identified model integrated from the duty the firmware applied, re-synced to the measured state every 2\,s, so the distance between the two bodies is the model error over that horizon; further ghosts show the model re-synced every 0.2\,s, the observer of section~\ref{sec:cu_impl} and the model with its own copy of the onboard controller.
+
+\emph{Hardware in the loop.} Furuta Lab cannot hold the serial port while Simulink drives the rig, so the same twin also runs in its own window (\nolinkurl{twin_window.py}). Pressing Run in the harness opens it together with the bridge (\nolinkurl{twin_window_launch.m}), and \nolinkurl{hil_bridge.py} sends every reading it forwards to Simulink also to this window (UDP port 47003). The solid rig then follows the same readings that the Simulink controller receives, and the ghost the same duty that it sends, so the twin mirrors the rig in real time during hardware in the loop.
+
+\emph{Unreal twin.} A pose is one UDP packet of 16 bytes to port 7400: a 4-byte identifier, a source byte (0 for the real rig, 1 for the model) and the two joint angles as 32-bit floats, sent by MATLAB (\texttt{twin\_play}, \texttt{twin\_send}) for the model and by Furuta Lab for the rig. A source is live if its last packet is less than 1\,s old; the live rig is drawn solid and the model on top as a translucent copy. Both twins only draw the pose they receive, so the same view can show a simulation, a logged run or the real rig.
+
+\subsection{Kinematics}
+The pendulum angle of the twin is zero when hanging, while $\theta_1$ is zero upright, so the packet carries
+\begin{equation}
+  q_{arm} = \theta_0, \qquad q_{pend} = \theta_1 - \pi \pmod{2\pi} .
+  \label{eq:twin_q}
+\end{equation}
+CAD and Simscape use a right-handed frame and Unreal a left-handed one. Every point is mirrored with $M = \operatorname{diag}(1, -1, 1)$, and a rotation by $q$ about an axis $\mathbf{n}$ becomes a rotation by $-q$ about $M\mathbf{n}$. Each joint is a node placed at the joint, with the mesh attached at the opposite offset, so turning the node turns the body about the joint. The pendulum axis is horizontal and within $1.6^\circ$ of the arm direction in the zero pose, as expected for a Furuta pendulum.
+
+\subsection{Check}
+Three states of the simulated swing-up of Figure~\ref{fig:su_run} were sent to the twins (Figure~\ref{fig:twin_poses}). The rendered pendulum matches its angle in all three, and the overlay of the third state showed $q_{pend} = -178.4^\circ$, which is $\theta_1 - 180^\circ$ for $\theta_1 = 1.6^\circ$. The window was also run against the simulated rig of \nolinkurl{matlab/hil/fake_rig.py}, which sends the same packets as the bridge: it drew 252 readings per second with the rig and the model ghost.
+
+\begin{figure}[H]
+\centering
+\begin{minipage}{0.27\textwidth}\centering
+  \includegraphics[width=\linewidth]{fig_twin_lab_a.png}\\[2pt]
+  \small (a) $t = 0$
+\end{minipage}\hspace{0.03\textwidth}
+\begin{minipage}{0.27\textwidth}\centering
+  \includegraphics[width=\linewidth]{fig_twin_lab_b.png}\\[2pt]
+  \small (b) $t = 0.70\,\mathrm{s}$
+\end{minipage}\hspace{0.03\textwidth}
+\begin{minipage}{0.27\textwidth}\centering
+  \includegraphics[width=\linewidth]{fig_twin_lab_c.png}\\[2pt]
+  \small (c) $t = 1.90\,\mathrm{s}$
+\end{minipage}
+\caption{The twin posed with three states of the simulated swing-up of Figure~\ref{fig:su_run}: (a) hanging, $\theta_0 = 0^\circ$, $\theta_1 = -180^\circ$; (b) during the swing-up, $\theta_0 = 17.7^\circ$, $\theta_1 = -78.6^\circ$; (c) balanced after the catch, $\theta_0 = -25.5^\circ$, $\theta_1 = 1.6^\circ$.}
+\label{fig:twin_poses}
+\end{figure}
+
+\subsection{Limitations}
+\begin{enumerate}
+  \item The pose packets have no time stamp, so a network delay looks like a lag of the rig and a lost packet is not detected (the HIL window shows the reading rate).
+  \item The drawn geometry is the CAD model, while the dynamics use the identified lumped parameters. The drawn bodies show where the arm and pendulum are, not their identified inertia.
+  \item The HIL window does not know the supervisor state, which Simulink holds; the onboard dashboard of section~\ref{sec:app} shows it.
+\end{enumerate}

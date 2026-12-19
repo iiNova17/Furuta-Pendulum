@@ -19,7 +19,7 @@ sys.path.insert(0, str(REPO / 'desktop'))
 from furuta_lab import estimation as E          # noqa: E402
 from furuta_lab.backend import load_run          # noqa: E402
 
-NAVY, STEEL, LIGHT, TERRA, GREY = '#143C6E', '#43638B', '#4C87AD', '#CC7451', '#888888'
+NAVY, STEEL, LIGHT, TERRA, GREY = '#1C1D21', '#6B7480', '#9AA3AD', '#C62828', '#888888'
 plt.rcParams.update({'font.family': 'serif', 'font.serif': ['CMU Serif', 'Latin Modern Roman', 'Computer Modern Roman', 'DejaVu Serif'],
                      'mathtext.fontset': 'cm', 'font.size': 9, 'axes.labelsize': 9, 'legend.fontsize': 8, 'xtick.labelsize': 8,
                      'ytick.labelsize': 8, 'axes.grid': True, 'grid.color': '#dddddd', 'grid.linewidth': .6,
@@ -149,7 +149,7 @@ p = prep(SWING[0], False); r = sw_each[0]; run = r['runs'][0]; t = p['t']; mk = 
 fig, ax = plt.subplots(figsize=(TW, 2.3))
 ax.plot(t, np.degrees(run['phi']), color=NAVY, label='Measured')
 ax.plot(t, np.degrees(E.simulate_swing(sw['rJ'], sw['rb'], p, FP, sw['rc'])), '--', color=TERRA, label='Model (viscous + dry friction)')
-ax.axvspan(t[0], t[np.flatnonzero(mk)[0]], color='#CCCCFF', alpha=.35, lw=0, label='Not used (held, released)')
+ax.axvspan(t[0], t[np.flatnonzero(mk)[0]], color='#E3E6E9', alpha=.35, lw=0, label='Not used (held, released)')
 ax.set_xlabel('Time [s]'); ax.set_ylabel(r'$\varphi = \theta_1-\pi$ [deg]'); ax.legend(loc='upper right', ncol=3, frameon=False)
 ax.set_xlim(t[0], t[np.flatnonzero(mk)[-1]]); fig.savefig(HERE / 'fig_swing.pdf'); plt.close(fig)
 # 2. timing scan

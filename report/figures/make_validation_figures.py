@@ -27,7 +27,7 @@ sys.path.insert(0, str(ROOT / 'desktop' / 'scripts'))
 from furuta_lab import estimation as E  # noqa: E402
 import reidentify as R  # noqa: E402
 
-NAVY, STEEL, LIGHT, TERRA, GREY, GREEN = '#143C6E', '#43638B', '#4C87AD', '#CC7451', '#888888', '#2d6a3e'
+NAVY, STEEL, LIGHT, TERRA, GREY, GREEN = '#1C1D21', '#6B7480', '#9AA3AD', '#C62828', '#888888', '#0D7480'
 plt.rcParams.update({'font.family': 'serif', 'font.serif': ['CMU Serif', 'Latin Modern Roman', 'Computer Modern Roman', 'DejaVu Serif'],
                      'mathtext.fontset': 'cm', 'font.size': 9, 'axes.labelsize': 9, 'legend.fontsize': 8, 'xtick.labelsize': 8,
                      'ytick.labelsize': 8, 'axes.titlesize': 8, 'axes.grid': True, 'grid.color': '#dddddd', 'grid.linewidth': .6,

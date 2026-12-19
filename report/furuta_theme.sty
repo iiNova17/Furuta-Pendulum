@@ -1,0 +1,112 @@
+% furuta_theme.sty -- layout and colors of the Furuta pendulum report.
+% Palette taken from the rig itself: graphite arm, silver housing, red pendulum.
+\NeedsTeXFormat{LaTeX2e}
+\ProvidesPackage{furuta_theme}[2026/12/19 Furuta pendulum report theme]
+
+% ---- fonts: Latin Modern for text and math, Fira Sans for display, Fira Mono for file names
+\RequirePackage{cmap}
+\RequirePackage[T1]{fontenc}
+\RequirePackage{lmodern}
+\RequirePackage[sfdefault=false,scaled=0.92]{FiraSans}
+\RequirePackage[scaled=0.86]{FiraMono}
+\renewcommand{\familydefault}{\rmdefault}
+\RequirePackage{microtype}
+\linespread{0.965}
+
+% ---- page
+\RequirePackage[a4paper,top=2.0cm,bottom=2.0cm,left=2.0cm,right=2.0cm,headsep=0.6cm,footskip=1cm]{geometry}
+
+% ---- palette
+\RequirePackage{xcolor}
+\definecolor{ink}{HTML}{1C1D21}      % graphite (arm)
+\definecolor{inksoft}{HTML}{4A4F57}  % secondary text
+\definecolor{silver}{HTML}{8C959E}   % housing
+\definecolor{silverlt}{HTML}{D9DDE1} % rules
+\definecolor{paper}{HTML}{F4F5F7}    % panels
+\definecolor{rigred}{HTML}{C62828}   % pendulum
+\definecolor{rigreddk}{HTML}{9E1F1F}
+% names used by the figure scripts and older sources
+\colorlet{navy}{ink}
+\colorlet{steel}{inksoft}
+\colorlet{terra}{rigred}
+
+% ---- headings
+\RequirePackage{titlesec}
+\newcommand{\dispfont}{\sffamily}
+\titleformat{\section}
+  {\dispfont\Large\bfseries\color{ink}}
+  {\color{rigred}\thesection}{0.7em}{}
+\titleformat{\subsection}
+  {\dispfont\large\bfseries\color{ink}}
+  {\color{rigred}\thesubsection}{0.7em}{}
+\titleformat{\subsubsection}
+  {\dispfont\normalsize\bfseries\color{inksoft}}
+  {\thesubsubsection}{0.7em}{}
+\titlespacing*{\section}{0pt}{2.6ex plus 1ex minus .2ex}{1.2ex plus .2ex}
+\titlespacing*{\subsection}{0pt}{2.0ex plus .8ex minus .2ex}{0.8ex plus .2ex}
+\titlespacing*{\subsubsection}{0pt}{1.6ex plus .6ex minus .2ex}{0.5ex plus .1ex}
+% \part as a band in the text flow (no page of its own)
+\titleclass{\part}{straight}
+\titleformat{\part}[block]
+  {\dispfont\color{ink}}
+  {}{0pt}
+  {\parttitlebox}
+\titlespacing*{\part}{0pt}{0pt}{2.2ex}
+\newcommand{\parttitlebox}[1]{%
+  \begingroup\setlength{\fboxsep}{0pt}%
+  \noindent\colorbox{ink}{\parbox{\linewidth}{\vspace{2.2mm}\hspace{4mm}%
+    {\color{rigred}\small\bfseries PART \Roman{part}}\hspace{4mm}%
+    {\color{white}\Large\bfseries #1}\vspace{2.2mm}}}%
+  \endgroup}
+
+% ---- captions
+\RequirePackage[labelfont={sf,bf,color=rigreddk},font=small,labelsep=period,skip=5pt]{caption}
+
+% ---- running head and foot
+\RequirePackage{fancyhdr}
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\footnotesize\sffamily\color{inksoft} Furuta Pendulum: Modeling, Identification and Control}
+\fancyhead[R]{\footnotesize\sffamily\color{inksoft} MCT413s \textcolor{rigred}{\textbullet} Team 8}
+\fancyfoot[R]{\footnotesize\sffamily\color{ink}\thepage}
+\renewcommand{\headrule}{\color{silverlt}\hrule height 0.5pt}
+\setlength{\headheight}{14pt}
+\fancypagestyle{plain}{\fancyhf{}\renewcommand{\headrule}{}\fancyfoot[R]{\footnotesize\sffamily\color{ink}\thepage}}
+
+% ---- table of contents
+\RequirePackage{tocloft}
+\renewcommand{\cfttoctitlefont}{\dispfont\Large\bfseries\color{ink}}
+\renewcommand{\cftpartfont}{\dispfont\bfseries\color{rigred}}
+\renewcommand{\cftpartpagefont}{\dispfont\bfseries\color{rigred}}
+\renewcommand{\cftsecfont}{\dispfont\bfseries\color{ink}}
+\renewcommand{\cftsecpagefont}{\dispfont\bfseries\color{ink}}
+\renewcommand{\cftsubsecfont}{\color{inksoft}}
+\renewcommand{\cftsubsecpagefont}{\color{inksoft}}
+\setlength{\cftbeforepartskip}{1.2ex}
+\setlength{\cftbeforesecskip}{0.45ex}
+\renewcommand{\cftsecleader}{\cftdotfill{\cftdotsep}}
+
+% ---- tables
+\RequirePackage{booktabs}
+\setlength{\heavyrulewidth}{0.8pt}
+\setlength{\lightrulewidth}{0.4pt}
+\renewcommand{\arraystretch}{1.12}
+\RequirePackage{colortbl}
+\arrayrulecolor{ink}
+
+% ---- lists
+\RequirePackage{enumitem}
+\setlist{itemsep=0.25ex,topsep=0.6ex,parsep=0pt}
+\setlist[itemize,1]{label={\color{rigred}\small\textbullet}}
+
+% ---- key-result box (used sparingly)
+\RequirePackage[most]{tcolorbox}
+\newtcolorbox{keybox}[1][]{enhanced,breakable,colback=paper,colframe=paper,
+  borderline west={2.2pt}{0pt}{rigred},arc=0pt,outer arc=0pt,
+  left=8pt,right=8pt,top=5pt,bottom=5pt,fontupper=\small,#1}
+
+% ---- links
+\RequirePackage[colorlinks=true,linkcolor=rigreddk,urlcolor=rigreddk,citecolor=rigreddk]{hyperref}
+\urlstyle{tt}
+
+\endinput
