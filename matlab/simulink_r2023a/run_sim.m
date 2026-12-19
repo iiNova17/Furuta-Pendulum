@@ -16,6 +16,8 @@ function R = run_sim(controller, scenario, opts)
 %     Perturb  k > 0: draw plant parameters from the report's uncertainties (Table 6) times k
 %     Seed     random seed for the current noise and Perturb (default 1)
 %     Cfg      a full harness_config struct (overrides Mode), to change sensors/firmware settings
+%     Rig      'Simulation' (default, cfg.rig) or 'Hardware': the real rig through desktop/furuta_lab/hil_bridge.py
+%              (the Rig/Hardware block starts the bridge at Run; the rig's stream sets the pace; moves the motor)
 %     Plot     true to call plot_run
 %     Show3D   true to open Mechanics Explorer and watch the Simscape pendulum (slower)
 %   R: time series (t, x, th0, th1 true, r, y measured, u commanded duty, d applied duty, i true,
@@ -29,6 +31,7 @@ arguments
     opts.Perturb (1,1) double = 0
     opts.Seed (1,1) double = 1
     opts.Cfg struct = struct()
+    opts.Rig (1,:) char = ''
     opts.Plot (1,1) logical = false
     opts.Show3D (1,1) logical = false
 end
@@ -69,7 +72,12 @@ R.fault = max(fl);
 R.fault_time = R.t(find(fl > 0, 1));
 R.fault_name = fault_name(R.fault);
 R.metrics = harness_metrics(R, cfg, sc);
-R.pass = logical(sc.check(R));
+R.ended_early = R.t(end) < sc.T - cfg.Ts;      % e.g. the real rig stopped sending (Rig = Hardware)
+try
+    R.pass = ~R.ended_early && logical(sc.check(R));
+catch
+    R.pass = false;
+end
 R.P = P;
 R.cfg = cfg;
 R.plant = hp;

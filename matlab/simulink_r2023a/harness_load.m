@@ -9,6 +9,8 @@ function harness_load(controller, scenario, opts)
 %   The model's PostLoadFcn calls harness_load('ctrl_hybrid.slx', 'swingup') every time the model is
 %   opened, so pressing Run starts from hanging at rest (theta0 = 0, theta1 = pi). For another scenario
 %   call harness_load yourself after opening, e.g. harness_load('ctrl_hybrid.slx', 'push').
+%   Hardware in the loop: harness_load('ctrl_hybrid.slx', 'swingup', 'Rig', 'Hardware') puts the real rig in the
+%   Rig slot; pressing Run starts desktop/furuta_lab/hil_bridge.py (centre the arm first) and moves the motor.
 arguments
     controller (1,:) char = 'ctrl_hybrid.slx'
     scenario = 'swingup'
@@ -18,6 +20,7 @@ arguments
     opts.Perturb (1,1) double = 0
     opts.Seed (1,1) double = 1
     opts.Cfg struct = struct()
+    opts.Rig (1,:) char = ''
     opts.IfMissing (1,1) logical = false
     opts.Open (1,1) logical = true
 end
@@ -35,5 +38,5 @@ for f = setdiff(fieldnames(V), {'sc'})'
     assignin('base', f{1}, V.(f{1}));
 end
 if opts.Open, open_system(mdl); end
-fprintf('Harness loaded: %s on %s (%s). Press Run in Simulink.\n', controller, V.sc.name, V.hcfg.mode);
+fprintf('Harness loaded: %s on %s (%s, rig %s). Press Run in Simulink.\n', controller, V.sc.name, V.hcfg.mode, V.hcfg.rig);
 end

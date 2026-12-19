@@ -26,7 +26,9 @@ R = run_sim('ctrl_hybrid.slx', 'push', 'Params', struct('stab', 1), 'Plot', true
 runtests({'tests/test_harness.m', 'tests/test_observer.m'})     % after any change to the plant or rig
 ```
 
-Scenarios: `balance`, `push`, `arm_step`, `swingup`. Comparison (brief 4.7 metrics):
+Scenarios: `balance`, `push`, `arm_step`, `swingup`. The Rig slot also has a Hardware variant (hardware in the loop:
+`run_sim(..., 'Rig', 'Hardware')`, `lib/FurutaHilBridge.m`); it needs the bridge in `desktop/` and runs from `main`
+(`Start-HIL-Rig.cmd`). Comparison (brief 4.7 metrics):
 
 ```matlab
 c = repmat({'ctrl_hybrid.slx'}, 1, 3);
