@@ -28,7 +28,7 @@ runtests({'tests/test_harness.m', 'tests/test_observer.m'})     % after any chan
 
 Scenarios: `balance`, `push`, `arm_step`, `swingup`. The Rig slot also has a Hardware variant (hardware in the loop:
 `run_sim(..., 'Rig', 'Hardware')`, `lib/FurutaHilBridge.m`); it needs the bridge in `desktop/` and runs from `main`
-(`Start-HIL-Rig.cmd`). Comparison (brief 4.7 metrics):
+(`Start-HIL-Rig.cmd`); at Run it also opens the digital twin window (`twin_window_launch.m`). Comparison (brief 4.7 metrics):
 
 ```matlab
 c = repmat({'ctrl_hybrid.slx'}, 1, 3);
