@@ -1,13 +1,14 @@
 function P = ctrl_hybrid_design(cfg, P)
 %CTRL_HYBRID_DESIGN Every knob of the hybrid controller (ctrl_hybrid.slx), returned as ctrlP.
-%   TEMPLATE: all values below are placeholders (TODO). Each owner fills in their own section.
+%   One section per part of the controller; export_onboard.m copies the same values into the ESP32 firmware.
 %
 %   P = ctrl_hybrid_design(cfg)        your values from this file
 %   P = ctrl_hybrid_design(cfg, P)     overrides win, also nested ones, e.g.
-%       run_sim('ctrl_hybrid.slx', 'push', 'Params', struct('stab', 1, 'pid', struct('Kp', 8)))
+%       run_sim('ctrl_hybrid.slx', 'push', 'Params', struct('stab', 1, 'pid', struct('Kp1', 2.8)))
 %
 %   Design model available here: cfg.lin.A_up, cfg.lin.Bd_up (report eq. 104, duty input),
-%   discretized with zero-order hold at the controller period cfg.Ts. cfg.p holds Table 6.
+%   discretized with zero-order hold at the controller period cfg.Ts. cfg.p holds the identified parameters of the
+%   design model (D.design_model: the 20 Nov model by default, or the report's Table 6).
 %   States everywhere: x = [theta0; theta1; dtheta0; dtheta1], theta1 = 0 upright.
 if nargin < 2, P = struct(); end
 
@@ -35,9 +36,9 @@ D.est.sub = 1;                       % RK4 substeps per tick in the observer's m
                                      % 0.5 ms (2 substeps: 0.93 ms worst, too close to the 1 ms firmware loop, measured 2026-11-20)
 
 % ---- supervisor, Stateflow (ctrl_hybrid.slx / Supervisor) -- Stateflow owner --------------------
-D.sup.catch_th1 = deg2rad(20);       % TODO SwingUp -> Stabilize when |theta1| < catch_th1 ...
-D.sup.catch_w1 = 8;                  % TODO ... and |dtheta1| < catch_w1 [rad/s]  (capture region)
-D.sup.exit_th1 = deg2rad(35);        % TODO Stabilize -> SwingUp when |theta1| > exit_th1
+D.sup.catch_th1 = deg2rad(20);       % SwingUp -> Stabilize when |theta1| < catch_th1 ...
+D.sup.catch_w1 = 8;                  % ... and |dtheta1| < catch_w1 [rad/s]  (capture region)
+D.sup.exit_th1 = deg2rad(35);        % Stabilize -> SwingUp when |theta1| > exit_th1
 D.sup.safe_th0 = deg2rad(122);       % any -> SafeStop when |theta0| > safe_th0 (100 deg until 2026-12-12). Keep it
                                      %      below the firmware travel trip (profile travelCounts 540 = 129.9 deg);
                                      %      the mechanical span is about +-135 deg
