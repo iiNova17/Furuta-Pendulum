@@ -15,6 +15,7 @@ def rk4(x, d, h):
     return [x[i] + h/6*(k1[i] + 2*k2[i] + 2*k3[i] + k4[i]) for i in range(4)], _
 out = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); inn = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
 inn.bind(('127.0.0.1', 47002)); inn.setblocking(False)
+gaps = []
 x = [0., a.th1, 0., 0.]; d = 0.; thbuf = [a.th1] * 40; target = 0.; stamp = None; n = 0; t = 0.; t0 = time.perf_counter(); next_t = t0
 # th1 in the model: 0 = upright?  the model's theta1 = 0 upright (twin_core); the packet sends the same wrapped angle
 while time.perf_counter() - t0 < a.seconds:
@@ -22,7 +23,7 @@ while time.perf_counter() - t0 < a.seconds:
         while True:
             try: b, _ = inn.recvfrom(64)
             except BlockingIOError: break
-            v = struct.unpack('<2d', b)[0]; target = max(-a.maxduty, min(a.maxduty, v)); stamp = time.perf_counter()
+            v = struct.unpack('<2d', b)[0]; target = max(-a.maxduty, min(a.maxduty, v)); now_ = time.perf_counter(); gaps.append(now_ - stamp) if stamp is not None else None; stamp = now_
         s = 100 * .001; d += max(-s, min(s, target - d))
         x, cur = rk4(x, d, .001); t += .001; thbuf.append(x[1]); del thbuf[0]
     n += 1
@@ -32,3 +33,5 @@ while time.perf_counter() - t0 < a.seconds:
     if stamp is not None and time.perf_counter() - stamp > a.timeout_ms * 1e-3: print('HOST_TIMEOUT'); break
     next_t += .004; time.sleep(max(0, next_t - time.perf_counter()))
 print('end; arm %.1f deg pend %.1f deg' % (math.degrees(x[0]), math.degrees(th1)))
+if gaps:
+    g = sorted(gaps); print('duty gaps: %d, median %.1f ms, p99 %.1f ms, max %.1f ms, > 50 ms: %d' % (len(g), 1e3*g[len(g)//2], 1e3*g[int(.99*len(g))], 1e3*g[-1], sum(x > .05 for x in g)))

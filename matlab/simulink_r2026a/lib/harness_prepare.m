@@ -3,13 +3,17 @@ function [V, P] = harness_prepare(mdl, controller, scenario, opts)
 %   [V, P] = harness_prepare(mdl, controller, scenario, opts)
 %   V is a struct of workspace variables (hcfg, hp, hb, hx0, hT, h_ref, h_dist, h_noise, ctrlP);
 %   run_sim passes them to sim(), harness_load puts them in the base workspace.
-%   opts: Mode, Params, Plant, Perturb, Seed, Cfg (see run_sim). Returns the controller params P.
+%   opts: Mode, Params, Plant, Perturb, Seed, Cfg, Rig (see run_sim). Returns the controller params P.
 if isempty(fieldnames(opts.Cfg)), cfg = harness_config(opts.Mode); else, cfg = opts.Cfg; end
+if isfield(opts, 'Rig') && ~isempty(opts.Rig), cfg.rig = opts.Rig; end
 if ischar(scenario) || isstring(scenario), sc = furuta_scenario(char(scenario), cfg); else, sc = scenario; end
 isMult = @(a, b) abs(a/b - round(a/b)) < 1e-9 && round(a/b) >= 1;
 assert(isMult(cfg.Ts, cfg.fw.Ts) && isMult(cfg.fw.Ts, cfg.dt), 'harness:rates', ...
     'cfg.Ts must be a multiple of cfg.fw.Ts, which must be a multiple of cfg.dt');
 set_param([mdl '/Rig'], 'LabelModeActiveChoice', cfg.rig);   % 'Simulation' or 'Hardware'
+% Hardware in the loop: the rig's stream sets the pace (Rig/Hardware, FurutaHilBridge waits for each reading), so
+% Simulink's own pacing stays off for both rigs.
+set_param(mdl, 'EnablePacing', 'off');
 
 % controller and its parameters (designed on the nominal model, whatever the plant is)
 if endsWith(controller, '.slx')

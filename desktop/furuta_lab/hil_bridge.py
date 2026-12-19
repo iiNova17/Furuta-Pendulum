@@ -7,8 +7,10 @@ State packet to MATLAB (UDP 127.0.0.1:47001), 6 little-endian float64:
     t_s device time [s]; theta0 arm angle [rad] (0 = centre); theta1 pendulum angle [rad], wrapped, 0 = upright;
     current_A from the filtered ADC reading; applied_duty what the H-bridge got; n a row counter (gaps = lost rows).
 Duty packet from MATLAB (UDP 127.0.0.1:47002): 2 float64 [duty, n]. Duty is in [-1, 1]; the firmware clips it to maxDuty,
-slew-limits it, and faults HOST_TIMEOUT (motor off) if none arrives for --timeout-ms. The bridge also sends duty 0 and
-STOP when it ends, when MATLAB stops sending (same timeout), or on Ctrl+C. Safety trips of the firmware stay active.
+slew-limits it, and faults HOST_TIMEOUT (motor off) if none arrives for --timeout-ms. If MATLAB/Simulink pauses for more
+than --keepalive-ms, the bridge sends duty 0 itself (the motor coasts, no fault), and it ends the run if MATLAB stays
+silent for --silent-s. The bridge also sends duty 0 and STOP when it ends, or on Ctrl+C. Safety trips of the firmware
+stay active, and HOST_TIMEOUT still stops the motor if the bridge itself stops.
 """
 import argparse
 import math
@@ -49,6 +51,8 @@ def main(argv=None):
     ap.add_argument('--state-port', type=int, default=47001); ap.add_argument('--duty-port', type=int, default=47002)
     ap.add_argument('--matlab-host', default='127.0.0.1')
     ap.add_argument('--preflight', action='store_true', help='check and exit, no motion')
+    ap.add_argument('--keepalive-ms', type=float, default=30., help='MATLAB silent this long: send duty 0 (0 = off)')
+    ap.add_argument('--silent-s', type=float, default=1., help='MATLAB silent this long after its first duty: end the run')
     a = ap.parse_args(argv)
     d = Device(); d.connect(a.port); time.sleep(1.)
     out = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); dest = (a.matlab_host, a.state_port)
@@ -75,20 +79,33 @@ def main(argv=None):
         d.inhibit = False
         r = d.run_host(a.timeout_ms); print('started:', r.get('mode'), 'timeout', r.get('timeoutMs'), 'ms; waiting for MATLAB duty on UDP', a.duty_port)
         t0 = time.monotonic(); got = 0; last_n = -1; lost = 0; d.send_duty(0.); fed = time.monotonic()
+        heard = None; fills = 0; longest = 0.      # last MATLAB duty, zero duties sent for it, longest silence
         while time.monotonic() - t0 < a.seconds:
             if d.status.get('state') not in ('RUNNING', 'ARMED_IDLE'):
                 print('run ended by the device:', d.status.get('state'), d.status.get('fault', '')); break
             try:
                 b, _ = inn.recvfrom(64)
             except socket.timeout:
-                if not got and time.monotonic() - fed > .015:      # before MATLAB's first duty: keep the firmware fed with 0
-                    d.send_duty(0.); fed = time.monotonic()
-                continue                       # after it, a silent MATLAB lets the firmware's HOST_TIMEOUT trip
+                now = time.monotonic()
+                if not got:
+                    if now - fed > .015:       # before MATLAB's first duty: keep the firmware fed with 0
+                        d.send_duty(0.); fed = now
+                    continue
+                silent = now - heard; longest = max(longest, silent)
+                if silent > a.silent_s:
+                    print(f'MATLAB silent for {silent:.1f} s: ending the run'); break
+                if a.keepalive_ms > 0 and silent > a.keepalive_ms * 1e-3 and now - fed > .015:
+                    d.send_duty(0.); fed = now; fills += 1             # MATLAB paused: motor coasts on duty 0
+                continue
             if len(b) == DUTY.size:
                 duty, k = DUTY.unpack(b); got += 1
                 if last_n >= 0 and k != last_n + 1: lost += 1
                 last_n = k; d.send_duty(max(-1., min(1., duty)) if math.isfinite(duty) else 0.)
-        print(f'{got} duty packets, {lost} gaps; final state {d.status.get("state")} {d.status.get("fault", "")}')
+                now = time.monotonic()
+                if heard is not None: longest = max(longest, now - heard)
+                heard = now; fed = now
+        print(f'{got} duty packets, {lost} gaps; longest MATLAB silence {1e3 * longest:.0f} ms, {fills} zero duties sent '
+              f'while it was silent; final state {d.status.get("state")} {d.status.get("fault", "")}')
     except KeyboardInterrupt:
         print('Ctrl+C')
     finally:

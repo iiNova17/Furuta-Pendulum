@@ -138,13 +138,25 @@ The Simulink model keeps the energy swing-up. In Furuta Lab the *Preset* menu se
 
 ## Hardware in the loop
 
-Firmware 1.16 and newer accept the duty from the computer (`START_HOST`): the rig streams its readings over USB,
-`desktop/furuta_lab/hil_bridge.py` passes them to MATLAB over UDP at 250 Hz (port 47001 state, 47002 duty), and a
-controller in `matlab/hil/` sends the duty back: by default a MATLAB port of the energy swing-up and the LQR
-(`furuta_hil_controller.m`), or the learned swing-up (`furuta_hil_rl_controller.m`), or your own function with the
-same signature, run with `furuta_hil_run`. If no duty arrives for 50 ms the firmware stops the motor
-(`HOST_TIMEOUT`), and the travel and current trips stay active. `matlab/hil/test_hil_fake.m` runs the same loop
-against a simulated rig (`fake_rig.py`) without hardware.
+Firmware 1.16 and newer accept the duty from the computer (`START_HOST`): the rig streams its readings over USB, and
+`desktop/furuta_lab/hil_bridge.py` passes them on over UDP at 250 Hz (port 47001 state, 47002 duty). The firmware's
+clip, slew, travel and current trips stay active, and it stops the motor (`HOST_TIMEOUT`) if no duty arrives in
+time.
+
+**Simulink** runs the same hybrid controller as in simulation on the real rig. In `furuta_harness.slx` the Rig slot
+has a Hardware variant (`lib/FurutaHilBridge.m`) next to the simulated rig, and the controller slot does not change.
+Double-click `Start-HIL-Rig.cmd` (or `Start-HIL-Rig.cmd balance`): it opens MATLAB with the harness on the real rig.
+Centre the arm and press Run: the block starts the bridge (it zeroes the arm where it is), waits for the rig, and
+each step waits for the rig's next reading, computes the duty and sends it back, so the ESP32's clock sets the pace.
+Afterwards `hil_report(out)` prints the catch time and the round trip of the link. From MATLAB:
+`run_sim('ctrl_hybrid.slx', 'swingup', 'Rig', 'Hardware')`. Set the USB adapter's latency timer to 1 ms (Device
+Manager, the COM port, Port Settings, Advanced); at the default 16 ms the readings arrive in bursts. First result
+(19 December 2026): energy swing-up and LQR on the rig, caught after 4.6 s and balanced to the end of the run.
+
+**MATLAB scripts** (`matlab/hil/`): `furuta_hil_run` with a MATLAB port of the energy swing-up and the LQR
+(`furuta_hil_controller.m`), the learned swing-up (`furuta_hil_rl_controller.m`) or your own function with the same
+signature. `matlab/hil/test_hil_fake.m` and `fake_rig.py` (a simulated rig on the same UDP protocol) test either
+way without hardware.
 
 ## Digital twin
 

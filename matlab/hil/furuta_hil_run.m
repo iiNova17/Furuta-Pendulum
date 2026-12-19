@@ -11,7 +11,7 @@ D = furuta_hil_design(); link = FurutaHilLink(); cleanup = onCleanup(@() delete(
 % Warm-up: the first call of everything is slow (JIT, file loads) and the firmware faults HOST_TIMEOUT after ~50 ms
 w = struct('t', 0, 'th0', 0, 'th1', pi, 'i', 0, 'applied', 0, 'n', 0, 'skipped', 0); wst = [];
 for k = 1:20, [~, wst] = controller(setfield(w, 't', k*0.004), wst, D); end %#ok<SFLD>
-link.read(0.02); link.write(0);          % warm up the UDP path too
+link.read(0.02); for k = 1:20, link.write(0); end     % warm up the UDP path too (udpport's first sends are slow)
 st = []; rows = zeros(0, 8); t0 = tic;
 fprintf('waiting for the bridge...\n');
 while toc(t0) < seconds
@@ -32,6 +32,8 @@ log = array2table(rows, 'VariableNames', {'t','th0','th1','i','duty','mode','n',
 if ~isempty(rows)
     fprintf('%d samples, %.1f Hz, calc time mean %.2f ms max %.2f ms, skipped rows %d\n', height(log), ...
         (height(log)-1)/(log.t(end)-log.t(1)), mean(log.calc_ms), max(log.calc_ms), sum(diff(log.n) > 1));
+end
+if ~isempty(rows) && usejava('jvm')                 % MATLAB started with -nojvm has no figures
     figure('Name', 'HIL run'); tl = tiledlayout(3, 1);
     nexttile; plot(log.t, rad2deg(log.th0), log.t, rad2deg(log.th1)); ylabel('deg'); legend('arm', 'pendulum'); grid on
     nexttile; plot(log.t, log.duty, log.t, log.i); ylabel('duty / A'); legend('duty', 'current'); grid on
