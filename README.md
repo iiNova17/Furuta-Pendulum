@@ -9,7 +9,7 @@ controller development is on `r2023-model`.
 | Folder | Contents |
 |---|---|
 | `firmware/` | ESP32-S3 firmware 1.18 (PlatformIO): sensors, safety, telemetry and the onboard controller (`include/onboard.h`: model observer, PID, pole-placement or LQR balance, energy swing-up with the optional learned correction of `include/onboard_policy.h`, supervisor, model-current limiter `iLimit`), and the hardware-in-the-loop mode (`START_HOST`). `include/onboard_design.h` is generated on `main` by `matlab/simulink_r2026a/controllers/hybrid/export_onboard.m` and `onboard_policy.h` by `rl/export_policy.py` (never hand-edit); `test/native_onboard.cpp` replays Simulink runs and requires the same duty |
-| `desktop/` | Furuta Lab (Python/Qt): live signals and recordings, noise and filters, motor tests, parameter estimation, Onboard control tab with presets, Digital twin tab, `furuta_lab/hil_bridge.py` for hardware in the loop; tests `test_lab.py`, `test_estimation.py` |
+| `desktop/` | Furuta Lab (Python/Qt): live signals and recordings, noise and filters, motor tests, parameter estimation, Onboard control tab with presets, Digital twin tab, `furuta_lab/hil_bridge.py` for hardware in the loop with `furuta_lab/twin_window.py` (the twin in its own window, fed by the bridge); tests `test_lab.py`, `test_estimation.py` |
 | `protocol/`, `config/` | Serial protocol specification and golden vectors; device profile and schema |
 | `matlab/furuta_backend.m`, `matlab/+furuta/` | The MATLAB backend the app calls for its speed-model fit |
 | `docs/` | In-app guide (`FOCUSED_GUIDE.md`), app manual (`FURUTA_LAB.md`), hardware notes, onboard control history, digital twin |

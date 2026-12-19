@@ -47,6 +47,14 @@ The UE twin still works: “Forward to the Unreal twin” sends the same RIP1 pa
 
 The view runs its frame timer (8 ms, precise) only while it is visible.
 
+## In its own window (hardware in the loop)
+
+While Simulink drives the rig through `furuta_lab/hil_bridge.py`, Furuta Lab is closed (the bridge holds the serial
+port). The same twin then runs in its own window, `python -m furuta_lab.twin_window` (from `desktop`; Simulink opens
+it at Run through `twin_window_launch.m` on `main`). The bridge sends every reading it forwards to MATLAB also to
+UDP 127.0.0.1:47003; the window poses the solid rig from it and drives the cyan model ghost with the applied duty
+(re-sync every 2 s, `--resync`). It also takes RIP1 pose packets. A second window on the same port exits at once.
+
 ## Latency (measured on the rig, passive, motor unpowered)
 
 Firmware 1.11 sends every stream record in its own packet as soon as it is taken (1.10 waited until 4 records

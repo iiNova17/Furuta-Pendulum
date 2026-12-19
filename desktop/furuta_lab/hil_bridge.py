@@ -6,6 +6,8 @@ State packet to MATLAB (UDP 127.0.0.1:47001), 6 little-endian float64:
     [t_s, theta0, theta1, current_A, applied_duty, n]
     t_s device time [s]; theta0 arm angle [rad] (0 = centre); theta1 pendulum angle [rad], wrapped, 0 = upright;
     current_A from the filtered ADC reading; applied_duty what the H-bridge got; n a row counter (gaps = lost rows).
+The same state packet also goes to the twin window (furuta_lab.twin_window, UDP 127.0.0.1:47003, --twin-port 0 = off),
+which draws the rig and the identified model driven by the applied duty, as the Digital twin tab of Furuta Lab.
 Duty packet from MATLAB (UDP 127.0.0.1:47002): 2 float64 [duty, n]. Duty is in [-1, 1]; the firmware clips it to maxDuty,
 slew-limits it, and faults HOST_TIMEOUT (motor off) if none arrives for --timeout-ms. If MATLAB/Simulink pauses for more
 than --keepalive-ms, the bridge sends duty 0 itself (the motor coasts, no fault), and it ends the run if MATLAB stays
@@ -50,6 +52,7 @@ def main(argv=None):
     ap.add_argument('--seconds', type=float, default=30.); ap.add_argument('--timeout-ms', type=int, default=50)
     ap.add_argument('--state-port', type=int, default=47001); ap.add_argument('--duty-port', type=int, default=47002)
     ap.add_argument('--matlab-host', default='127.0.0.1')
+    ap.add_argument('--twin-port', type=int, default=47003, help='also send the state to the twin window (0 = off)')
     ap.add_argument('--preflight', action='store_true', help='check and exit, no motion')
     ap.add_argument('--keepalive-ms', type=float, default=30., help='MATLAB silent this long: send duty 0 (0 = off)')
     ap.add_argument('--silent-s', type=float, default=1., help='MATLAB silent this long after its first duty: end the run')
@@ -57,6 +60,7 @@ def main(argv=None):
     d = Device(); d.connect(a.port); time.sleep(1.)
     out = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); dest = (a.matlab_host, a.state_port)
     inn = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); inn.bind(('127.0.0.1', a.duty_port)); inn.settimeout(.01)
+    tw = socket.socket(socket.AF_INET, socket.SOCK_DGRAM) if a.twin_port else None   # send only (a closed port is harmless)
     try:
         if a.center:
             d.calibrate('arm'); print('arm centered here (count zeroed)'); time.sleep(.5)
@@ -74,7 +78,11 @@ def main(argv=None):
             cur = (rows['filtered_mv'].astype(float) - zero) / sens
             for k in range(len(rows)):
                 n[0] += 1
-                out.sendto(STATE.pack(rows['device_us'][k] * 1e-6, th0[k], th1[k], cur[k], float(rows['applied'][k]), n[0]), dest)
+                pkt = STATE.pack(rows['device_us'][k] * 1e-6, th0[k], th1[k], cur[k], float(rows['applied'][k]), n[0])
+                out.sendto(pkt, dest)
+                if tw is not None:
+                    try: tw.sendto(pkt, ('127.0.0.1', a.twin_port))
+                    except OSError: pass
         d.row_hook = hook
         d.inhibit = False
         r = d.run_host(a.timeout_ms); print('started:', r.get('mode'), 'timeout', r.get('timeoutMs'), 'ms; waiting for MATLAB duty on UDP', a.duty_port)
