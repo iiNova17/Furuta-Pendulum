@@ -632,7 +632,7 @@ the files are in `desktop/scripts/`.
 
 | Firmware | What | Where in the app |
 |---|---|---|
-| 1.16 | HIL mode: `START_HOST` plus a `HostDuty` packet (float32, no reply) let MATLAB/Simulink on the laptop supply the duty; no duty for `timeoutMs` (default 50) faults `HOST_TIMEOUT` and the motor goes off. Bridge: `desktop/furuta_lab/hil_bridge.py` (UDP 47001 state / 47002 duty), MATLAB side `matlab/hil/`. | no button yet; `Device.run_host()`, `Device.send_duty()` |
+| 1.16 | HIL mode: `START_HOST` plus a `HostDuty` packet (float32, no reply) let MATLAB/Simulink on the laptop supply the duty; no duty for `timeoutMs` (default 50) faults `HOST_TIMEOUT` and the motor goes off. Bridge: `desktop/furuta_lab/hil_bridge.py` (UDP 47001 state / 47002 duty; the same state to the twin window `furuta_lab.twin_window` on 47003), MATLAB side `matlab/hil/`. | no button yet; `Device.run_host()`, `Device.send_duty()` |
 | 1.17 | A clipped current reading (>3100 mV, about +3.2 A on this board) faults only after 30 ms of continuous saturation (`ADC_CLIPPED_TOO_LONG`); a sensor-independent model-current trip (5 A for 10 ms from applied duty and arm speed) faults `MODEL_OVERCURRENT`. | fault names in the status line |
 | 1.18 | Model-current limiter `iLimit` [A] on the onboard duty (0 = off, runtime, not saved): duty clipped to `[(-iLimit Rm + Kb w) / Vs, (iLimit Rm + Kb w) / Vs]`. | knob table (onboard controller page), `rl/rig_run.py --i-limit` |
 

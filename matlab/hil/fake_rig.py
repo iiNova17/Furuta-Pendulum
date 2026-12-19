@@ -6,7 +6,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'desktop'))
 from furuta_lab import twin_core as T, estimation as E
 ap = argparse.ArgumentParser(); ap.add_argument('--seconds', type=float, default=12.); ap.add_argument('--th1', type=float, default=math.pi - .02)
-ap.add_argument('--maxduty', type=float, default=.5); ap.add_argument('--timeout-ms', type=float, default=50)
+ap.add_argument('--maxduty', type=float, default=.5); ap.add_argument('--twin-port', type=int, default=47003); ap.add_argument('--timeout-ms', type=float, default=50)
 a = ap.parse_args()
 p, Vs = T.load_model()
 def rk4(x, d, h):
@@ -29,7 +29,8 @@ while time.perf_counter() - t0 < a.seconds:
     n += 1
     th1 = (thbuf[-1 - 10] + math.pi) % (2*math.pi) - math.pi      # the pendulum sensor reads ~10.5 ms late
     th1 = round(th1 / (2*math.pi/4096)) * (2*math.pi/4096)
-    out.sendto(struct.pack('<6d', t, x[0], th1, cur, d, n), ('127.0.0.1', 47001))
+    pkt = struct.pack('<6d', t, x[0], th1, cur, d, n); out.sendto(pkt, ('127.0.0.1', 47001))
+    if a.twin_port: out.sendto(pkt, ('127.0.0.1', a.twin_port))     # the twin window, as hil_bridge.py does
     if stamp is not None and time.perf_counter() - stamp > a.timeout_ms * 1e-3: print('HOST_TIMEOUT'); break
     next_t += .004; time.sleep(max(0, next_t - time.perf_counter()))
 print('end; arm %.1f deg pend %.1f deg' % (math.degrees(x[0]), math.degrees(th1)))

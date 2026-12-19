@@ -377,6 +377,25 @@ class LabTests(unittest.TestCase):
         d.ready=d.connected=False;w.close()
 
 class TwinTests(unittest.TestCase):
+    def test_hil_twin_window(self):
+        """The HIL twin window poses the rig from hil_bridge's state packet, runs the model ghost from the applied duty,
+        and takes RIP1 poses; a second window on the same port is refused."""
+        import math,socket,struct
+        from PySide6.QtWidgets import QApplication
+        from furuta_lab import twin_window as TW, twin_core as T
+        app=QApplication.instance() or QApplication([])
+        rx=socket.socket(socket.AF_INET,socket.SOCK_DGRAM);rx.bind(('127.0.0.1',0));rx.setblocking(False);port=rx.getsockname()[1]
+        self.assertEqual(TW.main(['--port',str(port)]),0)                         # port taken: exits at once
+        w=TW.TwinWindow(rx);tx=socket.socket(socket.AF_INET,socket.SOCK_DGRAM)
+        for k in range(50):                                                       # 0.2 s of hanging rest at 250 Hz
+            tx.sendto(TW.STATE.pack(k*.004,.1,math.pi-.05,0.,0.,k+1),('127.0.0.1',port))
+        import time;time.sleep(.05);w.poll()
+        self.assertEqual(w.n,50);self.assertAlmostEqual(w.rig[0],.1);self.assertAlmostEqual(w.rig[1],-.05,6)
+        self.assertIsNotNone(w.model)
+        tx.sendto(T.pack(1,.2,.3),('127.0.0.1',port));time.sleep(.05);w.poll()
+        self.assertAlmostEqual(w.model[0],.2,6);self.assertAlmostEqual(w.model[1],.3,6)
+        w.tick();w.close();tx.close()
+
     def test_meshes_and_kinematics(self):
         from furuta_lab import twin_core as T
         for b in T.BODIES:

@@ -153,6 +153,11 @@ Afterwards `hil_report(out)` prints the catch time and the round trip of the lin
 Manager, the COM port, Port Settings, Advanced); at the default 16 ms the readings arrive in bursts. First result
 (19 December 2026): energy swing-up and LQR on the rig, caught after 4.6 s and balanced to the end of the run.
 
+Pressing Run also opens the **digital twin window** (`desktop/furuta_lab/twin_window.py`, the twin of Furuta Lab's
+*Digital twin* tab): the bridge sends every reading to it as well (UDP port 47003), so the solid rig follows the rig and
+the translucent ghost is the identified model driven by the applied duty, during the run. One window serves every Run;
+open it by hand with `.venv\Scripts\pythonw -m furuta_lab.twin_window` (from `desktop`).
+
 **MATLAB scripts** (`matlab/hil/`): `furuta_hil_run` with a MATLAB port of the energy swing-up and the LQR
 (`furuta_hil_controller.m`), the learned swing-up (`furuta_hil_rl_controller.m`) or your own function with the same
 signature. `matlab/hil/test_hil_fake.m` and `fake_rig.py` (a simulated rig on the same UDP protocol) test either
@@ -162,6 +167,8 @@ way without hardware.
 
 - **In Furuta Lab** (tab *Digital twin*): a 3D view of the rig posed from the serial stream in real time, with the
   identified model running next to it as a translucent ghost, and playback of recorded runs.
+- **In its own window** for hardware in the loop (`furuta_lab.twin_window`, opened by Simulink at Run, see above): the
+  same twin, fed by the HIL bridge while Furuta Lab is closed.
 - **Unreal Engine 5.3** (`twin/`): a standalone renderer fed by UDP. `twin/run_twin.ps1` builds and opens it,
   `twin/package_twin.ps1` builds a standalone executable, and `twin/matlab/twin_play.m` streams any simulated or
   recorded motion. Packets (UDP port 7400, 16 bytes): `RIP1`, source byte (0 rig, 1 model), 3 padding bytes,
@@ -173,6 +180,9 @@ way without hardware.
 python report/figures/make_report_data.py   # figures and numbers from data/runs (numpy, scipy, matplotlib)
 cd report; latexmk -pdf furuta_model.tex
 ```
+
+The layout is in `report/furuta_theme.sty` and the text in `report/parts/`; it needs the LaTeX packages `fira`,
+`tocloft` and `tcolorbox` (MiKTeX installs them on first use).
 
 ## Safety
 
