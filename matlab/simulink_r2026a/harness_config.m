@@ -55,7 +55,8 @@ a.slew = 100;              % duty per second. 100 is the firmware maximum; the p
                            % is for open-loop tests and is far too slow for feedback -- raise it on the rig
 a.standby = 1e-3;          % the duty passes through zero (TB6612 standby) for one tick when reversing
 a.duty_levels = 1023;      % 10-bit PWM
-a.travel = deg2rad(120);   % ARM_TRAVEL trip, measured arm angle from centre
+a.travel = 540/1496*2*pi;  % ARM_TRAVEL trip, measured arm angle from centre: the rig profile's travelCounts 540 of
+                           % 1496 counts per turn = 129.9 deg (120 deg until 2026-12-12), above SafeStop (D.sup.safe_th0)
 a.i_trip = 4;              % OVERCURRENT trip on the filtered current [A]: the rig default since firmware 1.9 (1.5 before)
 a.i_trip_time = 10e-3;     % ... after this long above it [s]
 a.reverse_through_zero = true;   % false only to replay a recorded applied duty unchanged

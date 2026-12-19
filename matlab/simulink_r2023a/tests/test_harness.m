@@ -146,7 +146,7 @@ for k = 1:10, d(k) = fw(1, ok); end                 % clipped to 0.5, 0.1 per ti
 tc.verifyEqual(d(1:6), [0.1 0.2 0.3 0.4 0.5 0.5], 'AbsTol', 1e-3);
 for k = 11:20, d(k) = fw(-1, ok); end               % reversal goes through zero once
 tc.verifyEqual(d(11:17), [0.4 0.3 0.2 0.1 0 -0.1 -0.2], 'AbsTol', 1e-3);
-[dd, fault] = fw(0, [deg2rad(121); 0; 0]);          % travel trip, stays off
+[dd, fault] = fw(0, [a.travel + deg2rad(1); 0; 0]); % 1 deg past the travel trip: trips, stays off
 tc.verifyEqual([dd fault], [0 1]);
 [dd, fault] = fw(0.3, ok);
 tc.verifyEqual([dd fault], [0 1]);
